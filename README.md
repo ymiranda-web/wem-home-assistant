@@ -5,8 +5,10 @@ Integración personalizada de Home Assistant para **Workstation Energy Manager (
 - Dominio: `wem`
 - Versión: `0.1.0`
 - Home Assistant mínimo: `2026.12.0`
-- Distribución: repositorio público compatible con HACS como **repositorio personalizado** (custom repository)
+- Distribución: repositorio público para el **Marketplace** de Home Assistant 2026.11+ (sustituye a HACS); también compatible con HACS como repositorio personalizado en versiones anteriores
 - Sin secretos, MACs reales, IPs privadas ni credenciales del broker en el repositorio
+
+[![Abrir en el Marketplace de tu Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ymiranda-web&repository=wem-home-assistant&category=integration)
 
 ## Alcance
 
@@ -37,19 +39,29 @@ wake_on_lan:
 
 ## Instalación
 
-### HACS como repositorio personalizado
+### Marketplace de Home Assistant (2026.11+)
 
-1. Abre **HACS** en Home Assistant.
-2. Entra en **Integraciones**.
-3. Abre el menú de tres puntos (⋮) y elige **Repositorios personalizados**.
-4. Añade la URL del repositorio:
-   `https://github.com/ymiranda-web/wem-home-assistant`
-5. Selecciona la categoría **Integración** y pulsa **Añadir**.
-6. Busca **Workstation Energy Manager** en HACS, ábrelo y pulsa **Descargar**.
-7. Reinicia Home Assistant.
-8. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
+Desde Home Assistant **2026.11**, el **Marketplace** viene integrado en Core en **Ajustes → Marketplace** y sustituye a HACS. No hace falta instalar HACS; si vienes de HACS, su contenido migra automáticamente.
 
-HACS necesita releases de GitHub; este repositorio publica la release `v0.1.0`. Al ser un repositorio personalizado, no aparece en la tienda oficial de HACS.
+1. Abre **Ajustes → Marketplace**.
+2. Pulsa **Añadir desde enlace** (o usa el badge de arriba, que abre este repositorio directamente en el Marketplace de tu instancia).
+3. Si el Marketplace pide conectar tu cuenta de GitHub, concédelo: solo lee información pública y es necesario para añadir repositorios personalizados. Acepta también el aviso de primera ejecución si aún no lo has hecho.
+4. Introduce `ymiranda-web/wem-home-assistant` o la URL `https://github.com/ymiranda-web/wem-home-assistant`, selecciona el tipo **Integración** y pulsa **Añadir**.
+5. Abre **Workstation Energy Manager** en la lista y pulsa **Instalar**. El Marketplace usa la release publicada `v0.1.0`; con GitHub conectado vuelve a comprobar el repositorio personalizado cada 48 horas para actualizaciones.
+6. Reinicia Home Assistant cuando el Marketplace lo indique para cargar la integración.
+7. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
+
+El repositorio es un repositorio **personalizado**: no aparece en el catálogo público del Marketplace salvo que se proponga y apruebe en `hacs/default`. Mientras tanto funciona igual añadiéndolo desde el enlace.
+
+#### HACS en Home Assistant 2026.10 o anterior
+
+HACS fue sustituido por el Marketplace en 2026.11. En versiones anteriores:
+
+1. Abre **HACS → Integraciones → ⋮ → Repositorios personalizados**.
+2. Añade `https://github.com/ymiranda-web/wem-home-assistant` con categoría **Integración**.
+3. Abre **Workstation Energy Manager**, pulsa **Descargar**, reinicia Home Assistant y añade la integración desde **Ajustes → Dispositivos y servicios → Añadir integración**.
+
+HACS necesita releases de GitHub; este repositorio publica la release `v0.1.0`. Al ser un repositorio personalizado, no aparece en el catálogo por defecto.
 
 ### Instalación manual
 
