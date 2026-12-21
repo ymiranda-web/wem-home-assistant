@@ -1,0 +1,345 @@
+"""Integración Workstation Energy Manager (WEM) para Home Assistant."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import probatio
+
+from homeassistant.components.mqtt import async_publish
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import (
+    ALL_SERVICES,
+    ATTR_CONFIG_ENTRY_ID,
+    CONF_ACTION,
+    CONF_DURATION_MINUTES,
+    CONF_DURATION_SECONDS,
+    CONF_ENABLED,
+    CONF_LEASE_ID,
+    CONF_MAC,
+    CONF_PROFILE,
+    CONF_REASON,
+    CONF_TIME,
+    CONF_TTL_MINUTES,
+    CONF_WARNING_SECONDS,
+    DOMAIN,
+    MAX_KEEP_AWAKE_MINUTES,
+    MAX_KEEP_AWAKE_SECONDS,
+    MAX_RULE_WARNING_SECONDS,
+    PROFILE_OPTIONS,
+    PROFILE_TTL_MINUTES,
+    RULE_ACTIONS,
+    SERVICE_CANCEL_PENDING_SUSPEND,
+    SERVICE_KEEP_AWAKE,
+    SERVICE_REFRESH_STATUS,
+    SERVICE_RELEASE_OWN_LEASE,
+    SERVICE_REQUEST_DIAGNOSTICS,
+    SERVICE_REQUEST_SUSPEND,
+    SERVICE_SET_MODE_OBSERVE_ONLY,
+    SERVICE_SET_PROFILE,
+    SERVICE_SET_RULE,
+    SERVICE_WAKE_ON_LAN,
+)
+from .protocol import (
+    ProtocolError,
+    build_service_command,
+    build_topics,
+    encode_command,
+    normalize_mac,
+    resolve_entry_settings,
+)
+
+
+def _int_range(min_value: int, max_value: int) -> Callable[[Any], int]:
+    def _validate(value: Any) -> int:
+        if isinstance(value, bool):
+            raise probatio.Invalid("expected an integer")
+        if isinstance(value, float) and not value.is_integer():
+            raise probatio.Invalid("expected an integer")
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as err:
+            raise probatio.Invalid("expected an integer") from err
+        if not min_value <= number <= max_value:
+            raise probatio.Invalid(f"value must be between {min_value} and {max_value}")
+        return number
+
+    return _validate
+
+
+def _one_of(options: tuple[str, ...]) -> Callable[[Any], str]:
+    def _validate(value: Any) -> str:
+        if not isinstance(value, str) or value not in options:
+            raise probatio.Invalid("value must be one of: " + ", ".join(options))
+        return value
+
+    return _validate
+
+
+def _int_choice(options: tuple[int, ...]) -> Callable[[Any], int]:
+    def _validate(value: Any) -> int:
+        if isinstance(value, bool):
+            raise probatio.Invalid("expected an integer")
+        if isinstance(value, float) and not value.is_integer():
+            raise probatio.Invalid("expected an integer")
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as err:
+            raise probatio.Invalid("expected an integer") from err
+        if number not in options:
+            raise probatio.Invalid(
+                "value must be one of: " + ", ".join(str(option) for option in options)
+            )
+        return number
+
+    return _validate
+
+
+def _schema(fields: dict[Any, Any]) -> probatio.Schema:
+    return probatio.Schema(fields, extra=probatio.PREVENT_EXTRA)
+
+
+SERVICE_SCHEMAS: dict[str, probatio.Schema] = {
+    SERVICE_CANCEL_PENDING_SUSPEND: _schema(
+        {probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+    ),
+    SERVICE_REQUEST_SUSPEND: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Optional(CONF_REASON): cv.string,
+        }
+    ),
+    SERVICE_KEEP_AWAKE: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Optional(CONF_DURATION_MINUTES): _int_range(
+                1, MAX_KEEP_AWAKE_MINUTES
+            ),
+            probatio.Optional(CONF_DURATION_SECONDS): _int_range(
+                1, MAX_KEEP_AWAKE_SECONDS
+            ),
+            probatio.Optional(CONF_REASON): cv.string,
+        }
+    ),
+    SERVICE_RELEASE_OWN_LEASE: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Optional(CONF_LEASE_ID): cv.string,
+        }
+    ),
+    SERVICE_SET_PROFILE: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Required(CONF_PROFILE): _one_of(PROFILE_OPTIONS),
+            probatio.Optional(CONF_TTL_MINUTES): _int_choice(PROFILE_TTL_MINUTES),
+            probatio.Optional(CONF_REASON): cv.string,
+        }
+    ),
+    SERVICE_SET_RULE: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Required(CONF_ENABLED): cv.boolean,
+            probatio.Optional(CONF_TIME): cv.string,
+            probatio.Optional(CONF_ACTION): _one_of(RULE_ACTIONS),
+            probatio.Optional(CONF_WARNING_SECONDS): _int_range(
+                0, MAX_RULE_WARNING_SECONDS
+            ),
+        }
+    ),
+    SERVICE_SET_MODE_OBSERVE_ONLY: _schema(
+        {probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+    ),
+    SERVICE_REFRESH_STATUS: _schema(
+        {probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+    ),
+    SERVICE_REQUEST_DIAGNOSTICS: _schema(
+        {probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+    ),
+    SERVICE_WAKE_ON_LAN: _schema(
+        {
+            probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Optional(CONF_MAC): cv.string,
+        }
+    ),
+}
+
+
+def _validation_error(error: Exception | str) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="validation_error",
+        translation_placeholders={"error": str(error)},
+    )
+
+
+def _resolve_entry(
+    hass: HomeAssistant, config_entry_id: str | None = None
+) -> ConfigEntry:
+    if config_entry_id:
+        entry = hass.config_entries.async_get_entry(config_entry_id)
+        if entry is None or entry.domain != DOMAIN:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="entry_not_found",
+            )
+        if entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="entry_not_loaded",
+            )
+        return entry
+
+    loaded = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not loaded:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_loaded_entry",
+        )
+    if len(loaded) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="multiple_entries",
+        )
+    return loaded[0]
+
+
+async def _async_publish_command(
+    hass: HomeAssistant, service: str, call: ServiceCall
+) -> None:
+    entry = _resolve_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+    try:
+        settings = resolve_entry_settings(entry.data, entry.options)
+        data = {
+            key: value
+            for key, value in call.data.items()
+            if key != ATTR_CONFIG_ENTRY_ID
+        }
+        command = build_service_command(
+            service,
+            data,
+            ttl_seconds=settings["command_ttl_seconds"],
+        )
+        topics = build_topics(settings["host_id"])
+        payload = encode_command(command)
+    except ProtocolError as err:
+        raise _validation_error(err) from err
+
+    try:
+        await async_publish(
+            hass,
+            topics.command,
+            payload,
+            qos=1,
+            retain=False,
+            encoding="utf-8",
+        )
+    except HomeAssistantError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="publish_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+
+async def _async_wake_on_lan(hass: HomeAssistant, call: ServiceCall) -> None:
+    raw_mac = call.data.get(CONF_MAC)
+    mac_source: Any = raw_mac
+    if not (isinstance(mac_source, str) and mac_source.strip()):
+        entry = _resolve_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        try:
+            settings = resolve_entry_settings(entry.data, entry.options)
+        except ProtocolError as err:
+            raise _validation_error(err) from err
+        mac_source = settings["mac"]
+        if not mac_source:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="missing_mac",
+            )
+
+    try:
+        mac = normalize_mac(mac_source)
+    except ProtocolError as err:
+        raise _validation_error(err) from err
+
+    try:
+        await hass.services.async_call(
+            "wake_on_lan",
+            "send_magic_packet",
+            {"mac": mac},
+            blocking=True,
+        )
+    except HomeAssistantError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="wol_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+
+def _make_command_handler(
+    hass: HomeAssistant, service: str
+) -> Callable[[ServiceCall], Any]:
+    async def _handler(call: ServiceCall) -> None:
+        await _async_publish_command(hass, service, call)
+
+    return _handler
+
+
+@callback
+def _async_register_services(hass: HomeAssistant) -> None:
+    for service_name, schema in SERVICE_SCHEMAS.items():
+        if service_name == SERVICE_WAKE_ON_LAN:
+            continue
+        if hass.services.has_service(DOMAIN, service_name):
+            continue
+        hass.services.async_register(
+            DOMAIN,
+            service_name,
+            _make_command_handler(hass, service_name),
+            schema=schema,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_WAKE_ON_LAN):
+
+        async def _wake_on_lan_handler(call: ServiceCall) -> None:
+            await _async_wake_on_lan(hass, call)
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_WAKE_ON_LAN,
+            _wake_on_lan_handler,
+            schema=SERVICE_SCHEMAS[SERVICE_WAKE_ON_LAN],
+        )
+
+
+@callback
+def _async_remove_services(hass: HomeAssistant) -> None:
+    for service_name in ALL_SERVICES:
+        if hass.services.has_service(DOMAIN, service_name):
+            hass.services.async_remove(DOMAIN, service_name)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Registra los servicios una sola vez al cargar la integración."""
+    _async_register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Prepara una entrada; los servicios se registran de forma idempotente."""
+    _async_register_services(hass)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Limpia los servicios cuando se descarga la última entrada cargada."""
+    if not hass.config_entries.async_loaded_entries(DOMAIN):
+        _async_remove_services(hass)
+    return True

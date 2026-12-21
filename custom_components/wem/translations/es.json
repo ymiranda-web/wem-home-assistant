@@ -1,0 +1,231 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurar estación",
+        "description": "Conecta con una estación wem-agent a través de la integración MQTT de Home Assistant. El host_id debe coincidir con mqtt.host_id en la configuración del agente.",
+        "data": {
+          "host_id": "Host ID",
+          "name": "Nombre visible (opcional)",
+          "mac": "MAC de Wake-on-LAN (opcional)"
+        },
+        "data_description": {
+          "host_id": "Identificador en minúsculas con [a-z0-9_-], máximo 48 caracteres, sin empezar por - o _.",
+          "name": "Nombre amigable que se muestra en Home Assistant. Por defecto usa el host_id.",
+          "mac": "MAC Ethernet opcional que solo se guarda en esta entrada de Home Assistant. Se normaliza a AA:BB:CC:DD:EE:FF."
+        }
+      }
+    },
+    "error": {
+      "invalid_host_id": "host_id inválido: usa [a-z0-9_-] en minúsculas, máximo 48 caracteres y sin empezar por - o _.",
+      "invalid_mac": "MAC inválida: usa 12 dígitos hexadecimales, por ejemplo aa:bb:cc:dd:ee:ff."
+    },
+    "abort": {
+      "already_configured": "Este host_id ya está configurado.",
+      "already_in_progress": "Ya hay un flujo de configuración en curso para este host_id.",
+      "mqtt_not_configured": "La integración MQTT de Home Assistant no está configurada y cargada. Configura MQTT primero; WEM usa sus credenciales del broker."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opciones de la estación",
+        "description": "Actualiza el nombre visible, la MAC de Wake-on-LAN y el TTL corto de comandos. El host_id es fijo por entrada.",
+        "data": {
+          "name": "Nombre visible",
+          "mac": "MAC de Wake-on-LAN",
+          "command_ttl_seconds": "TTL de comandos (segundos)"
+        },
+        "data_description": {
+          "name": "Nombre amigable que se muestra en Home Assistant. Déjalo vacío para volver al host_id.",
+          "mac": "MAC Ethernet que solo se guarda en esta entrada de Home Assistant. Déjala vacía para quitar la configuración de Wake-on-LAN.",
+          "command_ttl_seconds": "Vigencia de los comandos entre 5 y 120 segundos. Por defecto 30 segundos; wem-agent rechaza TTL mayores."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "MAC inválida: usa 12 dígitos hexadecimales, por ejemplo aa:bb:cc:dd:ee:ff.",
+      "invalid_ttl": "El TTL de comandos debe ser un entero entre 5 y 120 segundos."
+    }
+  },
+  "services": {
+    "cancel_pending_suspend": {
+      "name": "Cancelar suspensión o apagado pendiente",
+      "description": "Cancela la suspensión o el apagado pendiente en wem-agent.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        }
+      }
+    },
+    "request_suspend": {
+      "name": "Solicitar suspensión",
+      "description": "Solicita una suspensión usando la cuenta atrás de aviso y las comprobaciones de seguridad configuradas en wem-agent.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        },
+        "reason": {
+          "name": "Motivo",
+          "description": "Motivo breve opcional que muestra el agente, hasta 200 caracteres."
+        }
+      }
+    },
+    "keep_awake": {
+      "name": "Mantener encendida",
+      "description": "Crea un lease de keep-awake propiedad de MQTT en wem-agent durante un máximo de 24 horas.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        },
+        "duration_minutes": {
+          "name": "Duración (minutos)",
+          "description": "Duración del lease en minutos (1 a 1440). Usa minutos o segundos, no ambos; por defecto 60 minutos."
+        },
+        "duration_seconds": {
+          "name": "Duración (segundos)",
+          "description": "Duración del lease en segundos (1 a 86400). Usa minutos o segundos, no ambos."
+        },
+        "reason": {
+          "name": "Motivo",
+          "description": "Motivo breve opcional que muestra el agente, hasta 200 caracteres."
+        }
+      }
+    },
+    "release_own_lease": {
+      "name": "Liberar lease propio",
+      "description": "Libera los leases de keep-awake propiedad de MQTT en wem-agent; nunca libera leases de otros componentes.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        },
+        "lease_id": {
+          "name": "ID del lease",
+          "description": "ID opcional del lease MQTT que se quiere liberar; omítelo para liberar todos los leases propiedad de MQTT."
+        }
+      }
+    },
+    "set_profile": {
+      "name": "Establecer perfil de energía",
+      "description": "Solicita un override del perfil de energía efectivo en wem-agent con validación mediante read-back.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        },
+        "profile": {
+          "name": "Perfil",
+          "description": "Perfil de energía solicitado. Usa auto para eliminar el override manual."
+        },
+        "ttl_minutes": {
+          "name": "TTL del override (minutos)",
+          "description": "Duración opcional del override; wem-agent acepta 30, 60, 120 o 240 minutos."
+        },
+        "reason": {
+          "name": "Motivo",
+          "description": "Motivo breve opcional que muestra el agente, hasta 200 caracteres."
+        }
+      }
+    },
+    "set_rule": {
+      "name": "Establecer regla diaria",
+      "description": "Actualiza la regla diaria de suspensión o apagado del agente. Los campos distintos de enabled conservan su valor actual si se omiten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        },
+        "enabled": {
+          "name": "Activa",
+          "description": "Indica si la regla diaria está activa."
+        },
+        "time": {
+          "name": "Hora",
+          "description": "Hora local opcional de la regla en formato HH:MM de 24 horas, por ejemplo 23:30."
+        },
+        "action": {
+          "name": "Acción",
+          "description": "Acción opcional de la regla; suspend_force es opt-in y requiere al menos 1800 segundos de aviso cuando se indica."
+        },
+        "warning_seconds": {
+          "name": "Segundos de aviso",
+          "description": "Cuenta atrás de aviso opcional en segundos (0 a 7200); suspend_force requiere al menos 1800."
+        }
+      }
+    },
+    "set_mode_observe_only": {
+      "name": "Volver a modo solo observación",
+      "description": "Fuerza a wem-agent a volver a observe_only=true y cancela la actuación pendiente. La activación remota nunca se expone.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        }
+      }
+    },
+    "refresh_status": {
+      "name": "Actualizar estado",
+      "description": "Pide a wem-agent que vuelva a publicar su estado por MQTT.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        }
+      }
+    },
+    "request_diagnostics": {
+      "name": "Solicitar diagnóstico",
+      "description": "Pide a wem-agent su resumen de diagnóstico en el topic de respuesta de comandos.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración cuando hay más de una entrada WEM cargada."
+        }
+      }
+    },
+    "wake_on_lan": {
+      "name": "Wake-on-LAN",
+      "description": "Envía un magic packet mediante la integración wake_on_lan de Home Assistant con la MAC guardada o indicada; funciona aunque el agente esté desconectado.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada WEM",
+          "description": "ID opcional de la entrada de configuración usada para leer la MAC guardada cuando se omite mac."
+        },
+        "mac": {
+          "name": "Dirección MAC",
+          "description": "MAC opcional de destino; si se omite, se usa la MAC guardada en las opciones de la entrada WEM."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "validation_error": {
+      "message": "Entrada inválida para el servicio WEM: {error}"
+    },
+    "entry_not_found": {
+      "message": "La entrada de configuración WEM seleccionada no existe."
+    },
+    "entry_not_loaded": {
+      "message": "La entrada de configuración WEM seleccionada no está cargada."
+    },
+    "no_loaded_entry": {
+      "message": "No hay ninguna entrada de configuración WEM cargada."
+    },
+    "multiple_entries": {
+      "message": "Hay varias entradas WEM cargadas; indica config_entry_id en la llamada al servicio."
+    },
+    "publish_failed": {
+      "message": "No se pudo publicar el comando WEM por MQTT: {error}"
+    },
+    "missing_mac": {
+      "message": "No hay MAC de Wake-on-LAN configurada para esta entrada WEM; configúrala en las opciones de la integración o pasa mac en la llamada al servicio."
+    },
+    "wol_failed": {
+      "message": "Falló Wake-on-LAN: {error}"
+    }
+  }
+}

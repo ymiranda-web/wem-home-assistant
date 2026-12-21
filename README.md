@@ -1,0 +1,214 @@
+# Workstation Energy Manager
+
+Integración personalizada de Home Assistant para **Workstation Energy Manager (WEM)**. Añade un flujo de configuración en la interfaz, opciones editables y servicios de control que publican comandos `wem.command.v1` por MQTT hacia `wem-agent`, además de Wake-on-LAN mediante Home Assistant.
+
+- Dominio: `wem`
+- Versión: `0.1.0`
+- Home Assistant mínimo: `2026.12.0`
+- Distribución: repositorio público compatible con HACS como **repositorio personalizado** (custom repository)
+- Sin secretos, MACs reales, IPs privadas ni credenciales del broker en el repositorio
+
+## Alcance
+
+El agente `wem-agent` sigue siendo la autoridad final: decide y ejecuta la suspensión o el apagado según su política, bloqueadores y gates opt-in. Esta integración:
+
+- configura la estación en Home Assistant mediante `host_id`, nombre visible y MAC opcional;
+- guarda la MAC de Wake-on-LAN solo en la entrada de Home Assistant;
+- registra servicios que construyen y publican comandos MQTT validados (QoS 1, `retain=false`, `request_id` único, timestamps RFC3339 en UTC y TTL corto configurable);
+- ofrece Wake-on-LAN llamando a `wake_on_lan.send_magic_packet`, sin depender de que el agente esté en línea;
+- **no crea entidades propias**: las entidades de la estación las sigue publicando `wem-agent` mediante MQTT Discovery en `homeassistant/device/wem_<host_id>/config`, evitando duplicados;
+- no usa shell, no guarda credenciales MQTT del broker y no permite activar remotamente la actuación.
+
+El agente empieza en `observe_only=true` y los gates de actuación están desactivados por defecto. Hasta que se habiliten de forma local y explícita, los comandos de suspensión o apagado se rechazan de forma segura y la regla solo registra la decisión simulada.
+
+## Requisitos
+
+1. Home Assistant `2026.12.0` o superior.
+2. La integración **MQTT** de Home Assistant configurada y cargada. La integración WEM usa la conexión MQTT de Home Assistant; no pide host, usuario, contraseña ni certificados del broker. Si MQTT no está cargado, el flujo de configuración aborta con `mqtt_not_configured`.
+3. `wem-agent` con `mqtt.enabled=true` y un `mqtt.host_id` estable con el formato `[a-z0-9][a-z0-9_-]{0,47}` (máximo 48 caracteres, minúsculas, sin empezar por `-` ni `_`). El mismo `host_id` se usa en los topics `wem/v1/<host_id>/...` y en el discovery `homeassistant/device/wem_<host_id>/config`.
+4. Para Wake-on-LAN, la integración `wake_on_lan` de Home Assistant disponible en el host donde corre Home Assistant y conectividad L2/broadcast con la estación. El servicio `wake_on_lan.send_magic_packet` debe existir: si no aparece, añade `wake_on_lan:` a `configuration.yaml` (o añade la integración Wake on LAN desde la UI) y reinicia Home Assistant. La MAC se introduce en las opciones de la entrada o se pasa en la llamada al servicio.
+5. Opcional pero recomendado: ACL de Mosquitto que restrinja al usuario del agente a su prefijo y al discovery, y al usuario MQTT de Home Assistant a publicar comandos en `wem/v1/<host_id>/cmd/request`. Ver [Seguridad y ACL](#seguridad-y-acl).
+
+Para habilitar solo la acción de Wake-on-LAN por YAML:
+
+```yaml
+wake_on_lan:
+```
+
+## Instalación
+
+### HACS como repositorio personalizado
+
+1. Abre **HACS** en Home Assistant.
+2. Entra en **Integraciones**.
+3. Abre el menú de tres puntos (⋮) y elige **Repositorios personalizados**.
+4. Añade la URL del repositorio:
+   `https://github.com/ymiranda-web/wem-home-assistant`
+5. Selecciona la categoría **Integración** y pulsa **Añadir**.
+6. Busca **Workstation Energy Manager** en HACS, ábrelo y pulsa **Descargar**.
+7. Reinicia Home Assistant.
+8. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
+
+HACS necesita releases de GitHub; este repositorio publica la release `v0.1.0`. Al ser un repositorio personalizado, no aparece en la tienda oficial de HACS.
+
+### Instalación manual
+
+1. Descarga la release `v0.1.0` o clona el repositorio.
+2. Copia la carpeta `custom_components/wem` dentro de `<config>/custom_components/wem` de Home Assistant.
+3. Reinicia Home Assistant.
+4. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
+
+La integración no tiene dependencias Python externas que instalar (`requirements: []`).
+
+## Configuración
+
+### Flujo de configuración
+
+En **Añadir integración → Workstation Energy Manager** se solicitan:
+
+| Campo | Obligatorio | Descripción |
+| --- | --- | --- |
+| `host_id` | Sí | Debe coincidir con `mqtt.host_id` de `wem-agent`. Formato `[a-z0-9][a-z0-9_-]{0,47}`: minúsculas, máximo 48 caracteres, sin empezar por `-` o `_`. Se usa como `unique_id`; un `host_id` duplicado aborta el flujo. |
+| Nombre visible | No | Nombre amigable de la entrada. Si se omite, se usa el `host_id`. |
+| MAC de Wake-on-LAN | No | MAC Ethernet opcional. Se valida y normaliza a `AA:BB:CC:DD:EE:FF`. Se guarda solo en la entrada/opciones de Home Assistant, nunca en este repositorio. |
+
+El flujo comprueba que la integración MQTT de Home Assistant esté cargada antes de mostrar el formulario y no solicita credenciales del broker.
+
+### Opciones
+
+En la entrada de la integración, **Configurar** abre el flujo de opciones para actualizar:
+
+- **Nombre visible**: si se deja vacío, vuelve a `host_id`.
+- **MAC de Wake-on-LAN**: admite formatos con `:`, `-`, `.` o 12 dígitos hexadecimales; se normaliza a mayúsculas con `:`. Se puede vaciar para quitar Wake-on-LAN.
+- **TTL de comandos (segundos)**: entre `5` y `120`; por defecto `30`. `wem-agent` rechaza TTL superiores a su `mqtt.command_max_ttl_seconds` (120 s por defecto).
+
+La configuración se guarda en la entrada de Home Assistant (`data` para `host_id`; `options` para nombre, MAC y TTL). No se escribe nada en el repositorio ni en el broker.
+
+## Topics y protocolo
+
+Topics usados por la integración:
+
+| Uso | Topic |
+| --- | --- |
+| Comandos | `wem/v1/<host_id>/cmd/request` |
+| Respuestas del agente | `wem/v1/<host_id>/cmd/response` |
+| Discovery del agente | `homeassistant/device/wem_<host_id>/config` |
+
+Cada comando se publica con:
+
+- `schema`: `wem.command.v1`
+- `request_id`: `ha-wem-<32 hex>` aleatorio único (cumple `[A-Za-z0-9._:-]{4,64}`)
+- `issued_at`: UTC RFC3339, por ejemplo `2026-01-02T03:04:05Z`
+- `expires_at`: `issued_at + TTL` (30 s por defecto, configurable entre 5 y 120 s)
+- `action`: una de las acciones permitidas por `wem-agent`
+- `params`: objeto con las claves exactas que acepta el agente para esa acción (nunca campos desconocidos)
+
+Publicación: **QoS 1**, **retain false**, JSON compacto y determinista. La integración no ejecuta comandos de shell ni interpreta respuestas como órdenes; las respuestas `wem.response.v1` las publica el agente en `cmd/response`.
+
+## Servicios
+
+Todos los servicios se registran una vez y se eliminan al descargar la última entrada cargada. Aceptan el campo opcional `config_entry_id` para elegir la entrada cuando hay varias cargadas; si solo hay una, se selecciona automáticamente.
+
+| Servicio | Acción `wem.command.v1` | Campos del servicio | `params` enviados al agente |
+| --- | --- | --- | --- |
+| `wem.cancel_pending_suspend` | `cancel_pending_suspend` | Sin campos propios | `{}` |
+| `wem.request_suspend` | `request_suspend` | `reason` opcional | `{reason?}`; el agente aplica su cuenta atrás de aviso y sus comprobaciones de seguridad |
+| `wem.keep_awake` | `keep_awake` | `duration_minutes` o `duration_seconds` (no ambos; por defecto 60 min) y `reason` opcional | `{"duration_seconds": n, "reason"?: "..."}`; minutos se convierten a segundos (1..86400 s) |
+| `wem.release_own_lease` | `release_own_lease` | `lease_id` opcional | `{lease_id?}`; solo libera leases propiedad de MQTT, omite `lease_id` para liberar todos los de MQTT |
+| `wem.set_profile` | `set_profile` | `profile` obligatorio (`auto`, `power-saver`, `balanced`, `performance`), `ttl_minutes` opcional (`30`, `60`, `120`, `240`) y `reason` opcional | `{"profile": "...", "ttl_minutes"?: n, "reason"?: "..."}` |
+| `wem.set_rule` | `set_rule` | `enabled` obligatorio; `time` (`HH:MM` 24 h), `action` (`suspend`, `poweroff`, `suspend_force`) y `warning_seconds` (0..7200) opcionales | `{"enabled": bool, "time"?: "HH:MM", "action"?: "...", "warning_seconds"?: n}`; para `suspend_force`, `warning_seconds` mínimo 1800 |
+| `wem.set_mode_observe_only` | `set_mode` | Sin campos propios | `{"observe_only": true}`; solo rollback, nunca activa actuación remota |
+| `wem.refresh_status` | `refresh_status` | Sin campos propios | `{}` |
+| `wem.request_diagnostics` | `request_diagnostics` | Sin campos propios | `{}` |
+| `wem.wake_on_lan` | No publica MQTT | `mac` opcional | No aplica: llama a `wake_on_lan.send_magic_packet` con la MAC normalizada; si se omite `mac`, usa la MAC guardada en las opciones de la entrada. Funciona con el agente desconectado. |
+
+Notas del contrato:
+
+- `wem.release_own_lease` no envía `reason` porque `wem-agent` lo rechaza para esa acción.
+- `wem.keep_awake` no envía `duration_minutes`: lo convierte a `duration_seconds`, que es el único campo de duración que acepta el agente.
+- `wem.set_mode_observe_only` no acepta `observe_only=false`; la activación remota de actuación está prohibida en el agente.
+- `wem.set_rule` omite los campos no indicados para conservar el valor actual de la regla en el agente.
+- No se exponen servicios para `request_poweroff`, `schedule_suspend_when_idle` ni `schedule_poweroff_when_idle` para mantener un alcance seguro. Las entidades de botón que publique `wem-agent` por MQTT Discovery siguen existiendo si el agente las publica.
+- Cualquier campo no admitido, acción desconocida, parámetro fuera de rango, `host_id` inválido, MAC inválida o TTL fuera de rango se rechaza antes de publicar en MQTT.
+
+### Ejemplos
+
+```yaml
+# Mantener la estación despierta 45 minutos
+action: wem.keep_awake
+data:
+  duration_minutes: 45
+  reason: "compilación nocturna"
+
+# Cancelar una suspensión pendiente
+action: wem.cancel_pending_suspend
+
+# Programar la regla diaria (suspensión normal con 10 minutos de aviso)
+action: wem.set_rule
+data:
+  enabled: true
+  time: "23:30"
+  action: suspend
+  warning_seconds: 600
+
+# Volver inmediatamente a modo solo observación
+action: wem.set_mode_observe_only
+
+# Encender por Wake-on-LAN usando la MAC guardada en las opciones
+action: wem.wake_on_lan
+```
+
+## MQTT Discovery y entidades
+
+Esta integración no define entidades propias ni reclama `unique_id` de entidades. `wem-agent` publica el dispositivo `wem_<host_id>` y sus entidades (`sensor.*`, `binary_sensor.*`, `select.*`, `button.*`) mediante MQTT Device Discovery en el prefijo configurado en el agente (`homeassistant` por defecto). La integración aporta la configuración en UI y los servicios; el discovery del agente aporta las entidades. No crees entidades MQTT manuales con los mismos `unique_id`.
+
+## Seguridad y ACL
+
+- Sin secretos en Git: no se incluyen credenciales del broker, tokens, claves, MACs reales, IPs privadas ni rutas locales. La MAC solo se guarda en la entrada de Home Assistant.
+- La integración no pide ni almacena credenciales MQTT; usa la integración MQTT de Home Assistant.
+- Los comandos no son retained, llevan TTL corto, `request_id` único y solo se publican en `wem/v1/<host_id>/cmd/request` con QoS 1.
+- `wem-agent` valida schema, timestamps, TTL máximo, tamaño, deduplicación, acción permitida y parámetros exactos; rechaza comandos retained, expirados, con campos desconocidos o fuera de rango y responde en `cmd/response`.
+- El agente es la autoridad final: `observe_only=true` por defecto, gates de actuación opt-in y bloqueadores (OpenCode, SSH, Docker, VMs, inhibidores de logind) siempre prevalecen sobre las solicitudes.
+- `set_mode` solo permite rollback a `observe_only=true`; no existe activación remota de la actuación.
+- No se usa shell ni interpolar cadenas en comandos del sistema.
+- Wake-on-LAN usa magic packets no autenticados; úsalo solo en una red local de confianza. El servicio se ejecuta en el host de Home Assistant, no en el agente dormido.
+
+ACL recomendada en Mosquitto (ejemplo con placeholders, sin secretos). Ajusta los nombres de usuario a los de tu broker:
+
+```text
+# Usuario MQTT exclusivo de wem-agent
+user wem_agent
+topic readwrite wem/v1/<host_id>/#
+topic write homeassistant/device/wem_<host_id>/config
+
+# Usuario MQTT de la integración MQTT de Home Assistant
+user home_assistant
+topic readwrite wem/v1/<host_id>/#
+topic read homeassistant/device/wem_<host_id>/config
+```
+
+Recomendaciones adicionales: deshabilitar acceso anónimo, usar credenciales únicas y ACL por usuario, no exponer el broker fuera de la red local y valorar TLS si el medio no es confiable. Cualquier cambio en el broker, Home Assistant o el agente debe hacerse con backup, aprobación explícita y rollback; esta integración no modifica esas configuraciones.
+
+## Limitaciones
+
+- No crea entidades ni se suscribe a topics de estado: las entidades provienen del MQTT Discovery de `wem-agent`.
+- No implementa servicios para `request_poweroff` ni para las acciones `schedule_*`.
+- No muestra respuestas `wem.response.v1` en entidades propias; el agente publica respuestas y estado en sus topics MQTT.
+- Requiere la integración MQTT de Home Assistant cargada y el servicio `wake_on_lan.send_magic_packet` disponible para Wake-on-LAN.
+- El `host_id` es fijo por entrada; para cambiarlo se elimina la entrada y se crea otra.
+- Probado con pruebas unitarias de la lógica pura y de estructura sin Home Assistant instalado; la validación funcional final debe hacerse en la instancia real de Home Assistant.
+
+## Desarrollo y pruebas
+
+Las pruebas usan solo la biblioteca estándar de Python (`unittest`), sin instalar Home Assistant ni dependencias externas, y no acceden a la red ni envían Wake-on-LAN:
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 -m compileall custom_components tests
+```
+
+La lógica del protocolo (`custom_components/wem/protocol.py`) es pura y testeable: validación de `host_id`, normalización de MAC, topics, construcción del sobre `wem.command.v1`, TTL, `request_id` único, mapeo de servicios a parámetros exactos y JSON determinista. Las pruebas también validan `hacs.json`, `manifest.json`, `services.yaml`, `strings.json`, `translations/es.json`, `translations/en.json` y que no haya secretos, IPs privadas, MACs reales ni rutas privadas en el repositorio.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).

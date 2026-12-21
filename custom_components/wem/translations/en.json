@@ -1,0 +1,231 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure station",
+        "description": "Connect to a wem-agent station through Home Assistant's MQTT integration. The host_id must match mqtt.host_id in the agent configuration.",
+        "data": {
+          "host_id": "Host ID",
+          "name": "Visible name (optional)",
+          "mac": "Wake-on-LAN MAC (optional)"
+        },
+        "data_description": {
+          "host_id": "Lowercase identifier using [a-z0-9_-], up to 48 characters, not starting with - or _.",
+          "name": "Friendly name shown in Home Assistant. Defaults to the host_id.",
+          "mac": "Optional Ethernet MAC stored only in this Home Assistant config entry. It is normalized to AA:BB:CC:DD:EE:FF."
+        }
+      }
+    },
+    "error": {
+      "invalid_host_id": "Invalid host_id: use lowercase [a-z0-9_-], up to 48 characters, and do not start with - or _.",
+      "invalid_mac": "Invalid MAC address: use 12 hexadecimal digits, for example aa:bb:cc:dd:ee:ff."
+    },
+    "abort": {
+      "already_configured": "This host_id is already configured.",
+      "already_in_progress": "A configuration flow for this host_id is already in progress.",
+      "mqtt_not_configured": "The Home Assistant MQTT integration is not configured and loaded. Set up MQTT first; WEM uses it for broker credentials."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Station options",
+        "description": "Update the visible name, Wake-on-LAN MAC and short command TTL. The host_id is fixed per entry.",
+        "data": {
+          "name": "Visible name",
+          "mac": "Wake-on-LAN MAC",
+          "command_ttl_seconds": "Command TTL (seconds)"
+        },
+        "data_description": {
+          "name": "Friendly name shown in Home Assistant. Clear it to fall back to the host_id.",
+          "mac": "Ethernet MAC stored only in this Home Assistant config entry. Clear it to remove Wake-on-LAN configuration.",
+          "command_ttl_seconds": "Command lifetime between 5 and 120 seconds. Default 30 seconds; wem-agent rejects longer TTLs."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "Invalid MAC address: use 12 hexadecimal digits, for example aa:bb:cc:dd:ee:ff.",
+      "invalid_ttl": "Command TTL must be an integer between 5 and 120 seconds."
+    }
+  },
+  "services": {
+    "cancel_pending_suspend": {
+      "name": "Cancel pending suspend or power-off",
+      "description": "Cancels the pending suspend or power-off action in wem-agent.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        }
+      }
+    },
+    "request_suspend": {
+      "name": "Request suspend",
+      "description": "Requests a suspend using the warning countdown and safety checks configured in wem-agent.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Optional short reason shown by the agent, up to 200 characters."
+        }
+      }
+    },
+    "keep_awake": {
+      "name": "Keep awake",
+      "description": "Creates an MQTT-owned keep-awake lease in wem-agent for up to 24 hours.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        },
+        "duration_minutes": {
+          "name": "Duration (minutes)",
+          "description": "Lease duration in minutes (1 to 1440). Use either minutes or seconds, not both; defaults to 60 minutes."
+        },
+        "duration_seconds": {
+          "name": "Duration (seconds)",
+          "description": "Lease duration in seconds (1 to 86400). Use either minutes or seconds, not both."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Optional short reason shown by the agent, up to 200 characters."
+        }
+      }
+    },
+    "release_own_lease": {
+      "name": "Release own lease",
+      "description": "Releases MQTT-owned keep-awake leases in wem-agent; it never releases leases owned by other components.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        },
+        "lease_id": {
+          "name": "Lease ID",
+          "description": "Optional MQTT lease ID to release; omit it to release all MQTT-owned leases."
+        }
+      }
+    },
+    "set_profile": {
+      "name": "Set power profile",
+      "description": "Requests an effective power profile override in wem-agent with read-back validation.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        },
+        "profile": {
+          "name": "Profile",
+          "description": "Requested power profile. Use auto to clear the manual override."
+        },
+        "ttl_minutes": {
+          "name": "Override TTL (minutes)",
+          "description": "Optional override duration; wem-agent accepts 30, 60, 120 or 240 minutes."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Optional short reason shown by the agent, up to 200 characters."
+        }
+      }
+    },
+    "set_rule": {
+      "name": "Set daily rule",
+      "description": "Updates the agent's daily suspend or power-off rule. Fields other than enabled keep their current value when omitted.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Whether the daily rule is enabled."
+        },
+        "time": {
+          "name": "Time",
+          "description": "Optional local rule time in HH:MM 24-hour format, for example 23:30."
+        },
+        "action": {
+          "name": "Action",
+          "description": "Optional rule action; suspend_force is opt-in and requires at least 1800 warning seconds when set."
+        },
+        "warning_seconds": {
+          "name": "Warning seconds",
+          "description": "Optional warning countdown in seconds (0 to 7200); suspend_force requires at least 1800."
+        }
+      }
+    },
+    "set_mode_observe_only": {
+      "name": "Roll back to observe-only mode",
+      "description": "Forces wem-agent back to observe_only=true and cancels pending actuation. Remote activation is never exposed.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        }
+      }
+    },
+    "refresh_status": {
+      "name": "Refresh status",
+      "description": "Asks wem-agent to republish its MQTT state.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        }
+      }
+    },
+    "request_diagnostics": {
+      "name": "Request diagnostics",
+      "description": "Asks wem-agent for its diagnostic summary on the command response topic.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID when more than one WEM entry is loaded."
+        }
+      }
+    },
+    "wake_on_lan": {
+      "name": "Wake on LAN",
+      "description": "Sends a magic packet through Home Assistant's wake_on_lan integration using the stored or supplied MAC; works when the agent is offline.",
+      "fields": {
+        "config_entry_id": {
+          "name": "WEM entry",
+          "description": "Optional config entry ID used to read the stored MAC when mac is omitted."
+        },
+        "mac": {
+          "name": "MAC address",
+          "description": "Optional target MAC; when omitted, the MAC stored in the WEM entry options is used."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "validation_error": {
+      "message": "Invalid WEM service input: {error}"
+    },
+    "entry_not_found": {
+      "message": "The selected WEM config entry does not exist."
+    },
+    "entry_not_loaded": {
+      "message": "The selected WEM config entry is not loaded."
+    },
+    "no_loaded_entry": {
+      "message": "No loaded WEM config entry is available."
+    },
+    "multiple_entries": {
+      "message": "Multiple WEM entries are loaded; set config_entry_id in the service call."
+    },
+    "publish_failed": {
+      "message": "Could not publish the WEM command through MQTT: {error}"
+    },
+    "missing_mac": {
+      "message": "No Wake-on-LAN MAC is configured for this WEM entry; set it in the integration options or pass mac in the service call."
+    },
+    "wol_failed": {
+      "message": "Wake-on-LAN failed: {error}"
+    }
+  }
+}

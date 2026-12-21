@@ -1,0 +1,192 @@
+cancel_pending_suspend:
+  name: Cancel pending suspend or power-off
+  description: Cancels the pending suspend or power-off action in wem-agent.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+
+request_suspend:
+  name: Request suspend
+  description: Requests a suspend using the warning countdown and safety checks configured in wem-agent.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+    reason:
+      name: Reason
+      description: Optional short reason shown by the agent, up to 200 characters.
+      selector:
+        text: {}
+
+keep_awake:
+  name: Keep awake
+  description: Creates an MQTT-owned keep-awake lease in wem-agent for up to 24 hours.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+    duration_minutes:
+      name: Duration (minutes)
+      description: Lease duration in minutes (1 to 1440). Use either minutes or seconds, not both; defaults to 60 minutes.
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          mode: box
+    duration_seconds:
+      name: Duration (seconds)
+      description: Lease duration in seconds (1 to 86400). Use either minutes or seconds, not both.
+      selector:
+        number:
+          min: 1
+          max: 86400
+          step: 1
+          mode: box
+    reason:
+      name: Reason
+      description: Optional short reason shown by the agent, up to 200 characters.
+      selector:
+        text: {}
+
+release_own_lease:
+  name: Release own lease
+  description: Releases MQTT-owned keep-awake leases in wem-agent; it never releases leases owned by other components.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+    lease_id:
+      name: Lease ID
+      description: Optional MQTT lease ID to release; omit it to release all MQTT-owned leases.
+      selector:
+        text: {}
+
+set_profile:
+  name: Set power profile
+  description: Requests an effective power profile override in wem-agent with read-back validation.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+    profile:
+      name: Profile
+      description: Requested power profile. Use auto to clear the manual override.
+      required: true
+      selector:
+        select:
+          options:
+            - auto
+            - power-saver
+            - balanced
+            - performance
+    ttl_minutes:
+      name: Override TTL (minutes)
+      description: Optional override duration; wem-agent accepts 30, 60, 120 or 240 minutes.
+      selector:
+        select:
+          options:
+            - 30
+            - 60
+            - 120
+            - 240
+    reason:
+      name: Reason
+      description: Optional short reason shown by the agent, up to 200 characters.
+      selector:
+        text: {}
+
+set_rule:
+  name: Set daily rule
+  description: Updates the agent's daily suspend or power-off rule. Fields other than enabled keep their current value when omitted.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+    enabled:
+      name: Enabled
+      description: Whether the daily rule is enabled.
+      required: true
+      selector:
+        boolean: {}
+    time:
+      name: Time
+      description: Optional local rule time in HH:MM 24-hour format, for example 23:30.
+      selector:
+        text: {}
+    action:
+      name: Action
+      description: Optional rule action; suspend_force is opt-in and requires at least 1800 warning seconds when set.
+      selector:
+        select:
+          options:
+            - suspend
+            - poweroff
+            - suspend_force
+    warning_seconds:
+      name: Warning seconds
+      description: Optional warning countdown in seconds (0 to 7200); suspend_force requires at least 1800.
+      selector:
+        number:
+          min: 0
+          max: 7200
+          step: 1
+          mode: box
+
+set_mode_observe_only:
+  name: Roll back to observe-only mode
+  description: Forces wem-agent back to observe_only=true and cancels pending actuation. Remote activation is never exposed.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+
+refresh_status:
+  name: Refresh status
+  description: Asks wem-agent to republish its MQTT state.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+
+request_diagnostics:
+  name: Request diagnostics
+  description: Asks wem-agent for its diagnostic summary on the command response topic.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID when more than one WEM entry is loaded.
+      selector:
+        text: {}
+
+wake_on_lan:
+  name: Wake on LAN
+  description: Sends a magic packet through Home Assistant's wake_on_lan integration using the stored or supplied MAC; works when the agent is offline.
+  fields:
+    config_entry_id:
+      name: WEM entry
+      description: Optional config entry ID used to read the stored MAC when mac is omitted.
+      selector:
+        text: {}
+    mac:
+      name: MAC address
+      description: Optional target MAC; when omitted, the MAC stored in the WEM entry options is used.
+      selector:
+        text: {}
