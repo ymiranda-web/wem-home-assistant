@@ -9,8 +9,12 @@ import probatio
 
 from homeassistant.components.mqtt import async_publish
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -46,6 +50,7 @@ from .const import (
     SERVICE_SET_RULE,
     SERVICE_WAKE_ON_LAN,
 )
+from .control import async_command_reply, async_sync_daily_rule, legacy_wake_mac
 from .protocol import (
     ProtocolError,
     build_service_command,
@@ -55,6 +60,9 @@ from .protocol import (
     resolve_entry_settings,
 )
 from .panel import async_setup_panel
+
+SYNC_LEGACY_HELPERS = "sync_legacy_helpers"
+RESPONSE_SERVICES = {SERVICE_REQUEST_SUSPEND, SERVICE_SET_PROFILE, SERVICE_SET_RULE}
 
 
 def _int_range(min_value: int, max_value: int) -> Callable[[Any], int]:
@@ -145,6 +153,7 @@ SERVICE_SCHEMAS: dict[str, probatio.Schema] = {
     SERVICE_SET_RULE: _schema(
         {
             probatio.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Optional(SYNC_LEGACY_HELPERS): cv.boolean,
             probatio.Required(CONF_ENABLED): cv.boolean,
             probatio.Optional(CONF_TIME): cv.string,
             probatio.Optional(CONF_ACTION): _one_of(RULE_ACTIONS),
@@ -212,40 +221,86 @@ def _resolve_entry(
 
 async def _async_publish_command(
     hass: HomeAssistant, service: str, call: ServiceCall
-) -> None:
+) -> dict[str, Any] | None:
     entry = _resolve_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+    sync_helpers = call.data.get(SYNC_LEGACY_HELPERS, False)
+    if sync_helpers:
+        user = (
+            await hass.auth.async_get_user(call.context.user_id)
+            if call.context.user_id
+            else None
+        )
+        if user is None or not user.is_admin:
+            raise Unauthorized
     try:
         settings = resolve_entry_settings(entry.data, entry.options)
         data = {
             key: value
             for key, value in call.data.items()
-            if key != ATTR_CONFIG_ENTRY_ID
+            if key not in (ATTR_CONFIG_ENTRY_ID, SYNC_LEGACY_HELPERS)
         }
+        if (
+            sync_helpers
+            and not {CONF_TIME, CONF_ACTION, CONF_WARNING_SECONDS} <= data.keys()
+        ):
+            raise ProtocolError(
+                "indica la hora, la acción y el aviso para sincronizar el horario"
+            )
         command = build_service_command(
             service,
             data,
             ttl_seconds=settings["command_ttl_seconds"],
         )
         topics = build_topics(settings["host_id"])
-        payload = encode_command(command)
     except ProtocolError as err:
         raise _validation_error(err) from err
 
-    try:
+    async def publish() -> None:
+        fresh = build_service_command(
+            service,
+            data,
+            ttl_seconds=settings["command_ttl_seconds"],
+            request_id=command["request_id"],
+        )
         await async_publish(
             hass,
             topics.command,
-            payload,
+            encode_command(fresh),
             qos=1,
             retain=False,
             encoding="utf-8",
         )
+
+    async def send() -> dict[str, Any]:
+        return await async_command_reply(
+            hass, topics.response, command["request_id"], publish
+        )
+
+    try:
+        if sync_helpers:
+            # El orden y el resultado se gestionan en Core aunque se cierre el panel.
+            response = await async_sync_daily_rule(
+                hass, settings["host_id"], command["params"], call.context, send
+            )
+            if call.return_response:
+                return response
+            if response["result"] != "completed":
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="rule_unconfirmed"
+                )
+        elif call.return_response:
+            return await send()
+        else:
+            await publish()
+    except ServiceValidationError:
+        raise
     except HomeAssistantError as err:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="publish_failed",
             translation_placeholders={"error": str(err)},
         ) from err
+    return None
 
 
 async def _async_wake_on_lan(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -257,7 +312,7 @@ async def _async_wake_on_lan(hass: HomeAssistant, call: ServiceCall) -> None:
             settings = resolve_entry_settings(entry.data, entry.options)
         except ProtocolError as err:
             raise _validation_error(err) from err
-        mac_source = settings["mac"]
+        mac_source = settings["mac"] or legacy_wake_mac(hass, settings["host_id"])
         if not mac_source:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -287,8 +342,8 @@ async def _async_wake_on_lan(hass: HomeAssistant, call: ServiceCall) -> None:
 def _make_command_handler(
     hass: HomeAssistant, service: str
 ) -> Callable[[ServiceCall], Any]:
-    async def _handler(call: ServiceCall) -> None:
-        await _async_publish_command(hass, service, call)
+    async def _handler(call: ServiceCall) -> dict[str, Any] | None:
+        return await _async_publish_command(hass, service, call)
 
     return _handler
 
@@ -305,6 +360,11 @@ def _async_register_services(hass: HomeAssistant) -> None:
             service_name,
             _make_command_handler(hass, service_name),
             schema=schema,
+            supports_response=(
+                SupportsResponse.OPTIONAL
+                if service_name in RESPONSE_SERVICES
+                else SupportsResponse.NONE
+            ),
         )
 
     if not hass.services.has_service(DOMAIN, SERVICE_WAKE_ON_LAN):

@@ -140,8 +140,29 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   outline-offset: 2px;
 }
 
-#feedback { margin-top: .75rem; }
-#feedback.error { border-inline-start: .25rem solid var(--error-color, #a63130); padding-inline-start: .65rem; }
+[role="status"]:not(:empty) { margin-top: .75rem; }
+[role="status"].error { border-inline-start: .25rem solid var(--error-color, #e27368); padding-inline-start: .65rem; }
+.hero .note { color: #c2d9e6; }
+.primary-actions button { min-inline-size: min(100%, 9rem); }
+.primary-actions .primary { color: #102f32; background: #a4e2dd; border-color: #a4e2dd; }
+.primary-actions .primary[aria-disabled="true"] { color: #d0dde6; background: #243e51; border-color: #557181; }
+
+.fields-inline, .section-heading {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-block: .8rem;
+}
+.section-heading { justify-content: space-between; margin-top: 0; }
+.section-heading .note { margin-top: 0; }
+.fields-inline > div { min-width: 0; }
+.fields-inline :disabled { opacity: .75; }
+.history { grid-column: 1 / -1; }
+.history-list { padding: 0; margin: .65rem 0 0; list-style-position: inside; }
+.history-list:empty { display: none; }
+.history-list li { padding: .55rem 0; border-top: 1px solid var(--wem-border); overflow-wrap: anywhere; }
+.history-list time { color: var(--wem-muted); margin-inline: .25rem .65rem; font-size: .85rem; }
 
 .facts, .metrics {
   display: grid;
@@ -179,7 +200,6 @@ dialog {
 dialog h1 { font-size: 1.3rem; margin-bottom: .5rem; }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: #09131ecc; overflow: hidden; overscroll-behavior: contain; }
-#rule-field { margin-top: .8rem; }
 .dialog-buttons { justify-content: flex-end; }
 
 @media (max-width: 52rem) {

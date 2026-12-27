@@ -3,7 +3,7 @@
 Integración personalizada de Home Assistant para **Workstation Energy Manager (WEM)**. Añade un panel de estación al menú lateral, configuración desde la interfaz y servicios MQTT hacia `wem-agent`, además de Wake-on-LAN.
 
 - Dominio: `wem`
-- Versión del código: `0.2.1` (consulta la versión instalada en el propio panel)
+- Versión del código: `0.3.0` (consulta la versión instalada en el propio panel)
 - Home Assistant mínimo: `2026.12.0`
 - Distribución: repositorio público para el **Marketplace** de Home Assistant o instalación manual, con estructura de integración compatible con HACS
 - Sin secretos, MACs reales, IPs privadas ni credenciales del broker en el repositorio
@@ -68,16 +68,23 @@ Tras instalar o actualizar y reiniciar, abre **WEM · Estación** en el menú la
 Si configuras varias estaciones, aparece un selector. No necesitas pegar YAML,
 crear un dashboard ni registrar archivos en Lovelace.
 
-- **Cabecera**: estado, modo y siguiente acción. La cuenta atrás se muestra cuando el agente informa una hora; se oculta si la conexión se pierde.
-- **Acciones**: solicita o cancela una suspensión pendiente, mantiene la estación encendida, envía Wake-on-LAN y gestiona una regla diaria de suspensión normal. Cada cambio pide confirmación; «Solicitud enviada» confirma el envío desde HA, no la ejecución. Consulta la misma pantalla para ver el estado publicado por el agente.
-- **Protecciones y actividad**: muestra los motivos conocidos, indica cuando faltan detalles y distingue actividad, energía y última actuación. Una potencia disponible es una estimación de CPU, no del enchufe.
+- **Cabecera**: estado, modo, próxima acción y cuenta regresiva en vivo. Si el agente solo informa el horario diario, el panel estima la próxima hora en la zona de la estación (o de Home Assistant).
+- **Acciones**: **Encender** por red y **Suspender ahora** aparecen arriba y piden confirmación. WEM comprueba las protecciones al suspender y la respuesta del agente indica el motivo del rechazo. El apagado inmediato solo aparece si el agente lo habilita y publica su botón MQTT.
+- **Energía**: elige Automático, Ahorro, Equilibrado o Rendimiento. El panel distingue el perfil solicitado del efectivo.
+- **Planificador**: configura una regla diaria para suspender, suspender de forma forzada o apagar, según lo que permita la estación. Guardar o desactivar pide confirmación; el aviso del planificador es de 10 minutos, o 30 para la opción forzada.
+- **Protecciones e historial**: muestra los bloqueos y hasta 24 cambios recientes del historial de Home Assistant. La potencia disponible es una estimación de CPU, no del enchufe.
 - **Versiones instaladas**: muestra el componente HA desde `manifest.json` y lo informado por el agente. Con agentes anteriores, muestra su versión si existe `sensor.wem_agent_version` y marca los demás datos como no informados.
 
 Si ya tienes el panel YAML del repositorio WEM, seguirá accesible con su nombre y
 URL anteriores. Puedes usar directamente el panel nuevo. Las automatizaciones,
 scripts y helpers de avisos existentes se conservan: sus notificaciones dependen
-de esa instalación opcional. Si el helper de horario antiguo sigue asociado a una
-automatización, editarlo también puede cambiar la regla del agente.
+de esa instalación opcional. Si el horario anterior está instalado y apunta a
+esa estación, el panel sincroniza sus tres ayudantes para conservar el mismo
+horario tras reiniciar Home Assistant.
+Si la automatización anterior sigue activa con ayudantes declarados en YAML, el
+panel rechaza el guardado: un valor `initial` puede sustituir el nuevo horario al
+arrancar. Puedes desactivar esa automatización desde la interfaz y dejar el
+planificador a cargo de WEM.
 Véase la [decisión técnica](docs/panel.md).
 
 ## Configuración
@@ -136,7 +143,7 @@ Todos los servicios se registran una vez y se eliminan al descargar la última e
 | `wem.keep_awake` | `keep_awake` | `duration_minutes` o `duration_seconds` (no ambos; por defecto 60 min) y `reason` opcional | `{"duration_seconds": n, "reason"?: "..."}`; minutos se convierten a segundos (1..86400 s) |
 | `wem.release_own_lease` | `release_own_lease` | `lease_id` opcional | `{lease_id?}`; solo libera leases propiedad de MQTT, omite `lease_id` para liberar todos los de MQTT |
 | `wem.set_profile` | `set_profile` | `profile` obligatorio (`auto`, `power-saver`, `balanced`, `performance`), `ttl_minutes` opcional (`30`, `60`, `120`, `240`) y `reason` opcional | `{"profile": "...", "ttl_minutes"?: n, "reason"?: "..."}` |
-| `wem.set_rule` | `set_rule` | `enabled` obligatorio; `time` (`HH:MM` 24 h), `action` (`suspend`, `poweroff`, `suspend_force`) y `warning_seconds` (0..7200) opcionales | `{"enabled": bool, "time"?: "HH:MM", "action"?: "...", "warning_seconds"?: n}`; para `suspend_force`, `warning_seconds` mínimo 1800 |
+| `wem.set_rule` | `set_rule` | `enabled` obligatorio; `time` (`HH:MM`), `action` (`suspend`, `poweroff`, `suspend_force`), `warning_seconds` (0..7200) y `sync_legacy_helpers` opcionales | `{"enabled": bool, "time"?: "HH:MM", "action"?: "...", "warning_seconds"?: n}`; para `suspend_force`, `warning_seconds` mínimo 1800 |
 | `wem.set_mode_observe_only` | `set_mode` | Sin campos propios | `{"observe_only": true}`; solo rollback, nunca activa actuación remota |
 | `wem.refresh_status` | `refresh_status` | Sin campos propios | `{}` |
 | `wem.request_diagnostics` | `request_diagnostics` | Sin campos propios | `{}` |
@@ -148,6 +155,8 @@ Notas del contrato:
 - `wem.keep_awake` no envía `duration_minutes`: lo convierte a `duration_seconds`, que es el único campo de duración que acepta el agente.
 - `wem.set_mode_observe_only` no acepta `observe_only=false`; la activación remota de actuación está prohibida en el agente.
 - `wem.set_rule` omite los campos no indicados para conservar el valor actual de la regla en el agente.
+- `sync_legacy_helpers` es una opción local que utiliza el panel para `wem.set_rule`. Requiere permisos de administrador, hora, acción y aviso explícitos; el campo no se envía al agente.
+- `wem.request_suspend`, `wem.set_profile` y `wem.set_rule` admiten respuesta opcional: con respuesta solicitada, se espera a que `wem-agent` acepte, aplique o rechace el comando. Sin respuesta solicitada, las llamadas anteriores siguen publicando por MQTT como antes.
 - No se exponen servicios para `request_poweroff`, `schedule_suspend_when_idle` ni `schedule_poweroff_when_idle` para mantener un alcance seguro. Las entidades de botón que publique `wem-agent` por MQTT Discovery siguen existiendo si el agente las publica.
 - Cualquier campo no admitido, acción desconocida, parámetro fuera de rango, `host_id` inválido, MAC inválida o TTL fuera de rango se rechaza antes de publicar en MQTT.
 
@@ -213,7 +222,7 @@ Recomendaciones adicionales: deshabilitar acceso anónimo, usar credenciales ún
 
 - No crea entidades ni se suscribe a topics de estado: el panel usa las entidades del MQTT Discovery de `wem-agent` asociadas a cada estación.
 - No implementa servicios para `request_poweroff` ni para las acciones `schedule_*`.
-- No muestra respuestas `wem.response.v1` en entidades propias; el agente publica respuestas y estado en sus topics MQTT.
+- El historial depende de que Home Assistant tenga registros para las entidades WEM. El panel no almacena histórico propio.
 - Requiere la integración MQTT de Home Assistant cargada y el servicio `wake_on_lan.send_magic_packet` disponible para Wake-on-LAN.
 - El `host_id` es fijo por entrada; para cambiarlo se elimina la entrada y se crea otra.
 
@@ -226,8 +235,13 @@ python3 -m unittest discover -s tests -v
 python3 -m compileall custom_components tests
 node --check custom_components/wem/panel_assets/panel.mjs
 node --check custom_components/wem/panel_assets/model.mjs
+node --check custom_components/wem/panel_assets/schedule.mjs
+node --check custom_components/wem/panel_assets/history.mjs
 node --test tests/panel.test.mjs
 ```
+
+`tests/panel-browser.html` comprueba los controles con una sesión simulada; se
+puede abrir desde un servidor HTTP local que sirva la raíz del repositorio.
 
 La lógica del protocolo (`custom_components/wem/protocol.py`) es pura y testeable: validación de `host_id`, normalización de MAC, topics, construcción del sobre `wem.command.v1`, TTL, `request_id` único, mapeo de servicios a parámetros exactos y JSON determinista. Las pruebas también validan `hacs.json`, `manifest.json`, `services.yaml`, `strings.json`, `translations/es.json`, `translations/en.json` y que no haya secretos, IPs privadas, MACs reales ni rutas privadas en el repositorio.
 

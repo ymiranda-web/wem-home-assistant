@@ -13,12 +13,13 @@ from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
+from .control import legacy_wake_mac
 from .protocol import resolve_entry_settings
 
 PANEL_PATH = "wem-estacion"
 ASSET_PATH = "/api/wem/panel"
 ASSET_DIR = Path(__file__).with_name("panel_assets")
-ASSETS = ("panel.mjs", "model.mjs", "panel.css")
+ASSETS = ("panel.mjs", "model.mjs", "schedule.mjs", "history.mjs", "panel.css")
 
 
 @websocket_api.require_admin
@@ -48,7 +49,9 @@ def ws_panel_info(
             {
                 "id": entry.entry_id,
                 "name": settings["name"],
-                "can_wake": bool(settings["mac"]),
+                "can_wake": bool(
+                    settings["mac"] or legacy_wake_mac(hass, settings["host_id"])
+                ),
                 "entities": mapping,
             }
         )

@@ -209,6 +209,8 @@ class RepositoryStructureTests(unittest.TestCase):
                     self.assertTrue(service_data["description"])
                     expected_fields = set(protocol.SERVICE_FIELDS[service_name])
                     expected_fields.add(protocol.ATTR_CONFIG_ENTRY_ID)
+                    if service_name == "set_rule":
+                        expected_fields.add("sync_legacy_helpers")
                     self.assertEqual(set(service_data["fields"]), expected_fields)
                     for field_data in service_data["fields"].values():
                         self.assertTrue(field_data["name"])
@@ -220,6 +222,8 @@ class RepositoryStructureTests(unittest.TestCase):
                 self.assertTrue(service_data["props"].get("description"))
                 expected_fields = set(protocol.SERVICE_FIELDS[service_name])
                 expected_fields.add(protocol.ATTR_CONFIG_ENTRY_ID)
+                if service_name == "set_rule":
+                    expected_fields.add("sync_legacy_helpers")
                 self.assertEqual(set(service_data["fields"]), expected_fields)
                 for field_name, field_props in service_data["fields"].items():
                     with self.subTest(service=service_name, field=field_name):

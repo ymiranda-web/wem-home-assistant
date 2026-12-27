@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba del panel WEM</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  html.dark {
+    --primary-background-color: #121a24;
+    --card-background-color: #18212b;
+    --primary-text-color: #f1f5fc;
+    --secondary-text-color: #b1c3d5;
+    --divider-color: #496172;
+  }
+</style>
+<body>
+<wem-station-panel></wem-station-panel>
+<script type="module">
+import "../custom_components/wem/panel_assets/panel.mjs";
+
+const panel = document.querySelector("wem-station-panel");
+const root = panel.shadowRoot;
+const find = (id) => root.getElementById(id);
+const action = (id) => root.querySelector(`[data-action="${id}"]`);
+const dialog = root.querySelector("dialog");
+const answer = (value) => dialog.querySelector(`[value="${value}"]`).click();
+const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
+const check = (condition, message) => { if (!condition) throw new Error(message); };
+const calls = [];
+const history = [];
+const timers = new Set();
+let nextTimer = 0;
+window.setInterval = () => { timers.add(++nextTimer); return nextTimer; };
+window.clearInterval = (id) => timers.delete(id);
+const caps = { allow_suspend: true, allow_scheduled_force_suspend: true, allow_poweroff: false };
+const states = {
+  "binary_sensor.a_online": { state: "off" },
+  "binary_sensor.b_online": { state: "on" },
+  "sensor.b_state": { state: "blocked", attributes: {
+    actuation_mode: "suspend_and_scheduled_force_suspend",
+    actuation: caps,
+    rule: { enabled: true, action: "suspend_force", time: "23:30", warning_seconds: 1800 },
+    profile_requested: "auto", profile_effective: "performance",
+    versions: { agent: "v0.3.0", gui: "v0.2.9", outdated: ["gui"], mismatch: true },
+    blockers: [{ type: "observer", reason: "<img> Sensor sin respuesta" }],
+  }},
+};
+const hass = {
+  connected: true, config: { time_zone: "America/Mexico_City" }, user: { is_admin: true },
+  services: { wem: { request_suspend: {}, wake_on_lan: {}, set_rule: {}, set_profile: {} } },
+  states,
+  connection: { subscribeEvents: async () => () => {} },
+  callWS: async () => ({ stations: [
+    { id: "alfa", name: "Estación principal", can_wake: true, entities: { online: "binary_sensor.a_online" } },
+    { id: "beta", name: "Estación secundaria", can_wake: false, entities: {
+      online: "binary_sensor.b_online", state: "sensor.b_state",
+    }},
+  ] }),
+  callService: async (_domain, service, data, _target, _notify, returnResponse) => {
+    calls.push({ service, data, returnResponse });
+    const response = service === "request_suspend"
+      ? { result: "rejected", reason_code: "blocked", details: { reason: "Sesión local activa" } }
+      : { result: "completed" };
+    return { response };
+  },
+  callApi: async (_method, path) => {
+    history.push(path);
+    if (history.length > 1) throw new Error("Recorder no disponible");
+    return [[{ entity_id: "sensor.b_state", state: "blocked", last_changed: new Date(Date.now() - 10000).toISOString() }]];
+  },
+};
+try {
+  panel.panel = { config: { version: "0.3.0" } };
+  panel.hass = hass;
+  await flush();
+  check(find("primary-actions").textContent === "EncenderSuspender ahora", "acciones arriba");
+  check(action("wake_on_lan").getAttribute("aria-disabled") === "false", "WoL offline");
+  action("wake_on_lan").focus();
+  action("wake_on_lan").click();
+  check(dialog.open && calls.length === 0 && root.activeElement.value === "cancel", "confirmación y foco");
+  answer("cancel");
+  check(calls.length === 0, "cancelación sin envío");
+  action("wake_on_lan").click();
+  answer("confirm");
+  await flush();
+  check(calls[0].service === "wake_on_lan" && calls[0].data.config_entry_id === "alfa", "encendido en alfa");
+
+  find("station").value = "beta";
+  find("station").dispatchEvent(new Event("change"));
+  await flush();
+  check(find("profiles").textContent.includes("SolicitadoAutomáticoEfectivoRendimiento"), "perfiles");
+  check(find("version-warning").textContent.includes("GUI"), "versiones");
+  check(find("blockers").textContent.includes("<img>") && !root.querySelector("img"), "bloqueadores");
+  check(find("history").textContent.includes("En uso o protegida"), "historial");
+  check(find("schedule-countdown").textContent.includes("s"), "cuenta atrás");
+  check(action("poweroff").hidden && find("rule-action").querySelector('[value="poweroff"]').disabled, "apagado denegado");
+  action("request_suspend").click();
+  check(dialog.open && calls.length === 1, "suspensión no se envía sin confirmar");
+  answer("confirm");
+  await flush();
+  check(calls[1].service === "request_suspend" && calls[1].returnResponse
+    && calls[1].data.config_entry_id === "beta" && find("feedback").textContent.includes("Sesión local activa"), "rechazo real");
+
+  find("profile").value = "balanced";
+  find("profile").dispatchEvent(new Event("change"));
+  find("profile-form").requestSubmit();
+  await flush();
+  check(calls[2].service === "set_profile" && calls[2].data.profile === "balanced"
+    && calls[2].data.config_entry_id === "beta", "perfil unívoco");
+  action("set_rule").click();
+  check(find("confirm-detail").textContent.includes("30 min"), "aviso forzado");
+  answer("confirm");
+  await flush();
+  check(calls[3].service === "set_rule" && calls[3].data.warning_seconds === 1800
+    && calls[3].data.sync_legacy_helpers && calls[3].data.config_entry_id === "beta", "guardar horario");
+
+  find("refresh-history").click();
+  await flush();
+  check(find("history-status").textContent.includes("No se pudo consultar"), "error de historial");
+  const grid = root.querySelector(".grid");
+  check(getComputedStyle(grid).gridTemplateColumns.split(" ").length === (innerWidth <= 832 ? 1 : 2), "columnas responsivas");
+  check(panel.scrollWidth <= panel.clientWidth, "sin desborde horizontal");
+  document.documentElement.classList.add("dark");
+  check(getComputedStyle(root.querySelector(".card")).backgroundColor === "rgb(24, 33, 43)", "tema oscuro");
+  check(timers.size === 1, "solo un reloj");
+  panel.remove();
+  check(timers.size === 0, "sin reloj huérfano");
+  document.body.dataset.result = "PASS";
+} catch (error) {
+  document.body.dataset.result = error.message;
+}
+</script>

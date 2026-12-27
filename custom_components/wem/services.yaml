@@ -145,6 +145,11 @@ set_rule:
           max: 7200
           step: 1
           mode: box
+    sync_legacy_helpers:
+      name: Synchronize legacy schedule
+      description: Keeps the legacy schedule helpers for this station in sync. Requires administrator access and explicit time, action and warning.
+      selector:
+        boolean: {}
 
 set_mode_observe_only:
   name: Roll back to observe-only mode

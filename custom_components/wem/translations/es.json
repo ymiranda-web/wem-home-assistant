@@ -154,6 +154,10 @@
         "warning_seconds": {
           "name": "Segundos de aviso",
           "description": "Cuenta atrás de aviso opcional en segundos (0 a 7200); suspend_force requiere al menos 1800."
+        },
+        "sync_legacy_helpers": {
+          "name": "Sincronizar horario anterior",
+          "description": "Mantiene sincronizados los helpers existentes de esta estación. Requiere permisos de administrador y la hora, acción y aviso explícitos."
         }
       }
     },
@@ -223,6 +227,21 @@
     },
     "missing_mac": {
       "message": "No hay MAC de Wake-on-LAN configurada para esta entrada WEM; configúrala en las opciones de la integración o pasa mac en la llamada al servicio."
+    },
+    "legacy_schedule_unavailable": {
+      "message": "Los ayudantes de horario o la automatización anterior de WEM no están disponibles o no admiten esta acción."
+    },
+    "legacy_schedule_warning": {
+      "message": "El horario anterior requiere 30 minutos de aviso para la suspensión forzada y 10 minutos para las demás acciones."
+    },
+    "legacy_schedule_yaml": {
+      "message": "La automatización anterior está activa y usa ayudantes YAML que pueden reiniciarse al arrancar. Usa ayudantes gestionados desde la interfaz o desactiva la automatización anterior antes de guardar."
+    },
+    "legacy_schedule_restore_failed": {
+      "message": "No se pudo restaurar por completo el horario anterior. Revisa los ayudantes y si la automatización sigue activada."
+    },
+    "rule_unconfirmed": {
+      "message": "El agente no confirmó la regla. Revisa el horario actual antes de volver a intentarlo."
     },
     "wol_failed": {
       "message": "Falló Wake-on-LAN: {error}"

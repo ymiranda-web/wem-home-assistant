@@ -154,6 +154,10 @@
         "warning_seconds": {
           "name": "Warning seconds",
           "description": "Optional warning countdown in seconds (0 to 7200); suspend_force requires at least 1800."
+        },
+        "sync_legacy_helpers": {
+          "name": "Synchronize legacy schedule",
+          "description": "Synchronize the existing schedule helpers for this station. Requires administrator access and explicit time, action and warning."
         }
       }
     },
@@ -223,6 +227,21 @@
     },
     "missing_mac": {
       "message": "No Wake-on-LAN MAC is configured for this WEM entry; set it in the integration options or pass mac in the service call."
+    },
+    "legacy_schedule_unavailable": {
+      "message": "The legacy WEM schedule helpers or automation are not available or do not support this action."
+    },
+    "legacy_schedule_warning": {
+      "message": "The legacy schedule requires 30 minutes of warning for forced suspend and 10 minutes for other actions."
+    },
+    "legacy_schedule_yaml": {
+      "message": "An active legacy automation uses YAML helpers that may reset at startup. Use interface-managed helpers or disable the legacy automation before saving the schedule."
+    },
+    "legacy_schedule_restore_failed": {
+      "message": "The legacy schedule could not be restored fully. Check the helpers and whether the legacy automation is enabled."
+    },
+    "rule_unconfirmed": {
+      "message": "The agent did not confirm the rule. Check its current schedule before trying again."
     },
     "wol_failed": {
       "message": "Wake-on-LAN failed: {error}"

@@ -1,4 +1,9 @@
-import { UNKNOWN, blockers, canRun, countdown, entityReader, timestamp, versions } from "./model.mjs";
+import {
+  UNKNOWN, actionLabels, blockers, canRun, capabilities, countdown, entityReader,
+  pendingAction, profileLabels, profiles, runAction, timestamp, versions,
+} from "./model.mjs";
+import { dailyRule, nextPower, rulePayload, warningSeconds } from "./schedule.mjs";
+import { loadHistory } from "./history.mjs";
 
 const copy = {
   states: {
@@ -13,8 +18,6 @@ const copy = {
     suspend_requested: "Suspensión solicitada", poweroff_requested: "Apagado solicitado",
     preparing_sleep: "Preparando la suspensión",
   },
-  actions: { suspend: "Suspender", suspend_force: "Suspensión forzada", poweroff: "Apagado" },
-  profiles: { auto: "Automático", "power-saver": "Ahorro", balanced: "Equilibrado", performance: "Rendimiento" },
   versions: {
     agent: "Agente", package: "Paquete", gui: "GUI", desktop: "Escritorio / Tray",
     session: "Sesión", wemctl: "Herramienta wemctl", integration: "Componente HA",
@@ -22,9 +25,17 @@ const copy = {
 };
 
 const actions = {
+  wake_on_lan: {
+    title: "Encender",
+    detail: "Home Assistant enviará la señal de encendido por red a esta estación.",
+  },
   request_suspend: {
-    title: "Solicitar suspensión",
+    title: "Suspender ahora",
     detail: "WEM aplica su tiempo de aviso y comprueba las protecciones antes de suspender.",
+  },
+  poweroff: {
+    title: "Apagar",
+    detail: "El apagado cerrará la sesión. WEM comprueba las protecciones antes de apagar.",
   },
   cancel_pending_suspend: {
     title: "Cancelar acción pendiente",
@@ -35,19 +46,13 @@ const actions = {
     detail: "Solicita una hora de protección frente a la suspensión normal. Una regla forzada puede ignorarla.",
     data: { duration_minutes: 60 },
   },
-  wake_on_lan: {
-    title: "Encender estación",
-    detail: "Home Assistant enviará la señal de encendido por red a esta estación.",
-  },
   set_rule: {
-    title: "Programar suspensión diaria",
-    detail: "Se reemplazará la regla diaria de WEM con una suspensión normal, con 10 minutos de aviso, a la hora local de la estación.",
+    title: "Guardar horario",
   },
   disable_rule: {
     service: "set_rule",
     title: "Desactivar horario diario",
     detail: "Se desactivará la regla diaria. El agente también puede cancelar una acción pendiente si empieza mientras se procesa el cambio.",
-    data: { enabled: false },
   },
   set_mode_observe_only: {
     title: "Pasar a solo observar",
@@ -65,10 +70,22 @@ const telemetry = {
   ssh_sessions: ["Conexiones remotas", ""],
 };
 
-const dateFormat = new Intl.DateTimeFormat("es", { dateStyle: "medium", timeStyle: "short" });
+const dates = new Map();
 const numberFormat = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
 const label = (dictionary, value) => Object.hasOwn(dictionary, value) ? dictionary[value] : value;
-const date = (value) => value === null ? UNKNOWN : dateFormat.format(value);
+function date(value, zone) {
+  if (value === null) return UNKNOWN;
+  if (!dates.has(zone)) {
+    const options = { dateStyle: "medium", timeStyle: "short" };
+    try {
+      dates.set(zone, new Intl.DateTimeFormat("es", { ...options, timeZone: zone }));
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      dates.set(zone, new Intl.DateTimeFormat("es", options));
+    }
+  }
+  return dates.get(zone).format(value);
+}
 const appendText = (parent, tag, value) => {
   const element = document.createElement(tag);
   element.textContent = value;
@@ -97,13 +114,14 @@ template.innerHTML = `
         <div><span>Modo de control</span><strong id="mode"></strong></div>
         <div><span>Próxima acción</span><strong id="next"></strong><small id="countdown"></small></div>
       </div>
+      <div class="buttons primary-actions" id="primary-actions" aria-describedby="primary-help"></div>
+      <p id="primary-help" class="note"></p>
+      <p id="feedback" role="status"></p>
     </header>
     <div class="grid">
       <section class="card controls">
         <h2>Acciones de la estación</h2>
-        <p id="controls-help">WEM confirma las acciones publicando el nuevo estado.</p>
-        <div class="buttons" id="controls" aria-describedby="controls-help"></div>
-        <p id="feedback" role="status"></p>
+        <div class="buttons" id="controls"></div>
       </section>
       <section class="card versions">
         <h2>Versiones instaladas</h2>
@@ -118,28 +136,45 @@ template.innerHTML = `
         <p id="blocker-note" class="note"></p>
       </section>
       <section class="card">
-        <h2>Energía y actividad</h2>
+        <h2>Energía y perfil</h2>
+        <dl id="profiles" class="facts"></dl>
+        <form id="profile-form" class="fields-inline">
+          <div><label for="profile">Cambiar perfil</label><select id="profile" required></select></div>
+          <button type="submit">Aplicar perfil</button>
+        </form>
+        <p id="profile-feedback" role="status"></p>
         <dl id="telemetry" class="metrics"></dl>
         <p id="telemetry-date" class="note"></p>
       </section>
       <section class="card">
-        <h2>Horario y modo de control</h2>
+        <h2>Planificador diario</h2>
         <p id="rule"></p>
+        <p id="schedule-countdown" class="note"></p>
+        <div class="fields-inline">
+          <div><label for="rule-action">Acción diaria</label><select id="rule-action" aria-describedby="rule-help"></select></div>
+          <div><label for="rule-time">Hora de la estación</label><input id="rule-time" type="time" aria-describedby="rule-help"></div>
+        </div>
+        <p id="rule-help" class="note"></p>
         <div id="schedule" class="buttons"></div>
+        <p id="schedule-feedback" role="status"></p>
       </section>
       <section class="card">
-        <h2>Última actividad de WEM</h2>
+        <h2>Última actuación de WEM</h2>
         <dl id="activity" class="facts"></dl>
+      </section>
+      <section class="card history">
+        <div class="section-heading">
+          <div><h2>Historial reciente</h2><p class="note">Últimas 24 horas · hasta 24 cambios</p></div>
+          <button id="refresh-history" type="button">Actualizar historial</button>
+        </div>
+        <p id="history-status" role="status"></p>
+        <ol id="history" class="history-list"></ol>
       </section>
     </div>
     <dialog aria-labelledby="confirm-title" aria-describedby="confirm-detail">
       <form method="dialog">
         <h1 id="confirm-title"></h1>
         <p id="confirm-detail"></p>
-        <div id="rule-field" hidden>
-          <label for="rule-time">Hora local de la estación</label>
-          <input id="rule-time" type="time" required disabled />
-        </div>
         <div class="buttons dialog-buttons">
           <button value="cancel" formnovalidate autofocus>Volver</button>
           <button value="confirm" class="primary">Confirmar</button>
@@ -159,8 +194,12 @@ class WemStationPanel extends HTMLElement {
   #loadRequest = 0;
   #clock;
   #frame;
-  #nextAt = null;
+  #next;
   #registryUnsubscribe;
+  #scheduleDirty = false;
+  #profileDirty = false;
+  #historyRequest = 0;
+  #historyKey;
 
   constructor() {
     super();
@@ -174,9 +213,25 @@ class WemStationPanel extends HTMLElement {
 
     this.$("station").addEventListener("change", (event) => {
       this.#station = this.#stations.find((station) => station.id === event.target.value);
-      this.feedback("");
+      this.resetStation();
       this.render();
+      void this.refreshHistory();
     });
+    for (const [key, title] of Object.entries(profileLabels)) {
+      appendText(this.$("profile"), "option", title).value = key;
+    }
+    for (const [key, title] of Object.entries(actionLabels)) {
+      appendText(this.$("rule-action"), "option", title).value = key;
+    }
+    this.$("profile").addEventListener("change", () => { this.#profileDirty = true; });
+    this.$("profile-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.applyProfile();
+    });
+    for (const input of [this.$("rule-action"), this.$("rule-time")]) {
+      input.addEventListener("input", () => { this.#scheduleDirty = true; this.render(); });
+    }
+    this.$("refresh-history").addEventListener("click", () => void this.refreshHistory());
     const dialog = root.querySelector("dialog");
     dialog.querySelector("form").addEventListener("submit", (event) => {
       if (event.submitter?.value !== "confirm") return;
@@ -186,13 +241,14 @@ class WemStationPanel extends HTMLElement {
     });
 
     for (const [key, action] of Object.entries(actions)) {
-      const container = this.$(["set_rule", "disable_rule", "set_mode_observe_only"].includes(key)
+      const main = ["request_suspend", "wake_on_lan"].includes(key);
+      const container = this.$(main ? "primary-actions" : ["set_rule", "disable_rule"].includes(key)
         ? "schedule" : "controls");
       const button = appendText(container, "button", action.title);
       button.type = "button";
       button.dataset.action = key;
       button.setAttribute("aria-disabled", "true");
-      if (key === "request_suspend") button.className = "primary";
+      if (main || key === "set_rule") button.className = "primary";
       button.addEventListener("click", () => this.openConfirmation(key));
     }
   }
@@ -204,7 +260,10 @@ class WemStationPanel extends HTMLElement {
   set hass(value) {
     const reconnected = value.connected && !this.#hass?.connected;
     this.#hass = value;
-    if (reconnected && this.isConnected) void this.loadStations();
+    if (reconnected && this.isConnected) {
+      this.#historyKey = undefined;
+      void this.loadStations();
+    }
     this.queueRender();
   }
 
@@ -220,6 +279,8 @@ class WemStationPanel extends HTMLElement {
 
   disconnectedCallback() {
     ++this.#loadRequest;
+    ++this.#historyRequest;
+    this.#historyKey = undefined;
     this.#registryUnsubscribe?.();
     this.#registryUnsubscribe = undefined;
     this.#pending = null;
@@ -228,6 +289,12 @@ class WemStationPanel extends HTMLElement {
     this.#clock = undefined;
     cancelAnimationFrame(this.#frame);
     this.#frame = undefined;
+  }
+
+  resetStation() {
+    this.#scheduleDirty = false;
+    this.#profileDirty = false;
+    for (const id of ["feedback", "profile-feedback", "schedule-feedback"]) this.feedback("", false, id);
   }
 
   queueRender() {
@@ -247,6 +314,7 @@ class WemStationPanel extends HTMLElement {
       this.#stations = result.stations;
       const previous = this.#station?.id;
       this.#station = this.#stations.find((station) => station.id === previous) ?? this.#stations[0];
+      if (previous !== this.#station?.id) this.resetStation();
       const select = this.$("station");
       select.replaceChildren();
       for (const station of this.#stations) {
@@ -263,6 +331,11 @@ class WemStationPanel extends HTMLElement {
       this.$("station-picker").hidden = true;
     }
     this.render();
+    const key = JSON.stringify(this.#station);
+    if (key !== this.#historyKey) {
+      this.#historyKey = key;
+      void this.refreshHistory();
+    }
   }
 
   watchRegistry(connection) {
@@ -311,49 +384,62 @@ class WemStationPanel extends HTMLElement {
     this.$("message").hidden = !reason;
     const current = label(copy.states, read.state("state"));
     this.write("status", online ? current ?? "En línea" : "Sin conexión confirmada");
-    const mode = read.state("actuation_mode");
+    const mode = read.state("actuation_mode") ?? read.summary.actuation_mode;
     this.write("mode", mode === "observe_only" ? "Solo observación" : mode ? "Actuación habilitada" : UNKNOWN);
-    const pending = read.state("pending_action");
-    const summary = read.entity("state")?.attributes;
-    const pendingAt = timestamp(read.state("pending_execute_at"));
-    const nextAt = pending ? pendingAt : timestamp(summary?.next_action_at);
-    const pendingState = label(copy.states, read.state("pending_state"));
-    const next = pending ? [label(copy.actions, pending), pendingState].filter(Boolean).join(" · ")
-      : read.state("next_action");
-    this.write("next", next ?? "Sin acción informada");
-    this.updateClock(online ? nextAt : null);
+    const next = nextPower(read, this.#hass?.config?.time_zone, Date.now());
+    const nextLabel = next.action
+      ? [label(actionLabels, next.action), label(copy.states, next.state),
+        next.kind === "daily" ? "Horario diario" : null].filter(Boolean).join(" · ")
+      : next.description;
+    this.write("next", nextLabel ?? "Sin acción informada");
+    this.updateClock(online ? next : null);
 
     this.renderVersions(read);
     this.renderBlockers(read, online);
     this.renderDetails(read);
 
-    this.write("controls-help", online ? "El agente comprueba cada solicitud. Revisa aquí el estado para confirmar el resultado."
-      : "Los controles del agente requieren conexión. El encendido por red puede funcionar sin ella.");
+    this.renderSchedule(read);
+    const help = [];
+    if (!this.#station?.can_wake) help.push("Configura la dirección MAC para encender por red.");
+    if (!online) help.push("La suspensión requiere que el agente esté conectado.");
+    else if (mode === "observe_only") help.push("La estación está en modo solo observación.");
+    else if (pendingAction(read)) help.push("Ya hay una acción pendiente.");
+    else if (capabilities(read).suspend !== true) help.push("El agente no permite suspender ahora.");
+    this.write("primary-help", help.join(" "));
+    this.shadowRoot.querySelector('[data-action="poweroff"]').hidden =
+      capabilities(read).poweroff !== true || !read.entity("request_poweroff");
     for (const button of this.shadowRoot.querySelectorAll("[data-action]")) {
       button.setAttribute("aria-disabled", String(!this.allowed(button.dataset.action, read)));
     }
   }
 
-  updateClock(nextAt) {
-    this.#nextAt = nextAt;
+  updateClock(next) {
+    this.#next = next;
     this.tick();
-    if (nextAt > Date.now() && this.#clock === undefined) {
+    if (next?.at > Date.now() && this.#clock === undefined && this.isConnected) {
       this.#clock = setInterval(() => this.tick(), 1000);
     }
   }
 
   tick() {
-    const end = this.#nextAt;
+    const next = this.#next;
+    const end = next?.at ?? null;
     const now = Date.now();
-    this.write("countdown", end === null ? "" : `${countdown(end, now)} · ${date(end)}`);
+    const formatted = end !== null ? `${date(end, next.zone)} · ${countdown(end, now)}`
+      : next?.kind === "daily" ? "No se pudo estimar la hora exacta en la zona de la estación."
+      : next?.kind === "pending" ? "El agente aún no informa una hora." : "";
+    this.write("countdown", formatted);
+    this.write("schedule-countdown", formatted ? `Próxima acción: ${formatted}` : "");
     if (end === null || end <= now) {
       clearInterval(this.#clock);
       this.#clock = undefined;
+      if (end !== null && next.kind !== "pending") this.queueRender();
     }
   }
 
   renderVersions(read) {
-    const info = versions(read.entity("versions"), read.state("agent_version"), this.#panel?.config?.version);
+    const info = versions(read.entity("versions"), read.state("agent_version"),
+      this.#panel?.config?.version, read.summary.versions);
     const warnings = [];
     if (info.mismatch) warnings.push("El agente detectó versiones que no coinciden.");
     if (info.outdated) {
@@ -368,7 +454,7 @@ class WemStationPanel extends HTMLElement {
       title, info.values[key] ?? "No informada",
     ]));
     const updated = timestamp(info.updated);
-    this.write("version-date", updated === null ? "" : `Informe del agente: ${date(updated)}`);
+    this.write("version-date", updated === null ? "" : `Informe del agente: ${date(updated, this.#hass?.config?.time_zone)}`);
   }
 
   renderBlockers(read, online) {
@@ -404,23 +490,26 @@ class WemStationPanel extends HTMLElement {
         const number = state === null ? NaN : Number(state);
         return [title, Number.isFinite(number) ? `${numberFormat.format(number)} ${unit}`.trim() : null];
       }),
-      ["Perfil de energía", label(copy.profiles, read.state("power_profile"))],
     ]);
+    const current = profiles(read);
+    this.facts("profiles", [
+      ["Solicitado", label(profileLabels, current.requested)],
+      ["Efectivo", label(profileLabels, current.effective)],
+    ]);
+    if (!this.#profileDirty) {
+      const selected = current.requested ?? current.effective;
+      this.$("profile").value = Object.hasOwn(profileLabels, selected) ? selected : "auto";
+    }
+    const allowProfile = this.allowed("set_profile", read);
+    this.$("profile").disabled = !allowProfile;
+    this.$("profile-form").querySelector("button").disabled = !allowProfile;
     const updated = timestamp(read.state("telemetry_updated_at"));
+    const zone = this.#hass?.config?.time_zone;
     this.write("telemetry-date", updated === null ? "No hay hora de medición."
-      : `Medición: ${date(updated)}. La potencia es de la CPU, no del enchufe.`);
-    const rule = read.state("rule_enabled");
-    const action = read.state("rule_action");
-    const time = read.state("rule_time");
-    const rules = [
-      rule === "on" ? `${label(copy.actions, action) ?? "Acción diaria"} · ${time ?? "Hora sin informar"} (hora de la estación).`
-        : rule === "off" ? "No hay un horario diario activo." : "No se pudo leer el horario diario.",
-      action === "suspend_force" && rule === "on" ? "La regla forzada puede actuar aunque haya bloqueos WEM." : "",
-    ];
-    this.write("rule", rules.filter(Boolean).join(" "));
+      : `Medición: ${date(updated, zone)}. La potencia es de la CPU, no del enchufe.`);
     this.facts("activity", [
       ["Resultado", label(copy.states, read.state("actuation_last_result"))],
-      ["Fecha", date(timestamp(read.state("actuation_last_action_at")))],
+      ["Fecha", date(timestamp(read.state("actuation_last_action_at")), zone)],
       ["Última decisión", label(copy.states, read.state("last_decision"))],
       ["Error informado", read.state("actuation_last_error")],
       ["Mantener encendida", read.entity("state")?.attributes?.keep_awake_active === true
@@ -429,12 +518,75 @@ class WemStationPanel extends HTMLElement {
     ]);
   }
 
+  renderSchedule(read) {
+    const rule = dailyRule(read);
+    const action = this.$("rule-action");
+    const available = capabilities(read);
+    if (!this.#scheduleDirty) {
+      const fallback = Object.keys(actionLabels).find((key) => available[key] === true) ?? "suspend";
+      action.value = Object.hasOwn(actionLabels, rule.action) ? rule.action : fallback;
+      this.$("rule-time").value = rule.time ?? "";
+    }
+    for (const option of action.options) {
+      const allowed = available[option.value] === true;
+      option.disabled = !allowed;
+      option.textContent = `${actionLabels[option.value]}${allowed ? "" : " · No permitido por la estación"}`;
+    }
+    const editable = this.allowed("set_rule", read);
+    action.disabled = !editable;
+    this.$("rule-time").disabled = !editable;
+    const warn = rule.warning === null ? "" : ` · Aviso actual: ${rule.warning / 60} min`;
+    const current = rule.enabled === null ? "No se pudo leer el horario."
+      : `${rule.enabled ? "Activo" : "Desactivado"}${rule.time ? ` · ${label(actionLabels, rule.action) ?? "Acción sin informar"} a las ${rule.time}${warn}` : ""}.`;
+    this.write("rule", current);
+    const timing = `Aviso al guardar: ${warningSeconds(action.value) / 60} min.`;
+    this.write("rule-help", pendingAction(read) ? "Cancela la acción pendiente antes de cambiar el horario."
+      : action.value === "suspend_force" ? `${timing} La suspensión forzada puede ignorar bloqueos de WEM.` : timing);
+  }
+
+  async refreshHistory() {
+    const request = ++this.#historyRequest;
+    const list = this.$("history");
+    list.replaceChildren();
+    if (!this.#hass?.connected || !this.#station) {
+      this.write("history-status", "El historial requiere una estación conectada a Home Assistant.");
+      return;
+    }
+    const zone = this.#hass.config?.time_zone;
+    this.write("history-status", "Cargando historial…");
+    try {
+      const events = await loadHistory(this.#hass, this.#station, copy.states);
+      if (request !== this.#historyRequest) return;
+      this.write("history-status", events.length ? "" : "No hay cambios registrados en este periodo.");
+      for (const event of events) {
+        const item = document.createElement("li");
+        const when = appendText(item, "time", date(event.at, zone));
+        when.dateTime = new Date(event.at).toISOString();
+        appendText(item, "span", `${event.label}: ${event.value}`);
+        list.append(item);
+      }
+    } catch {
+      if (request === this.#historyRequest) {
+        this.write("history-status", "No se pudo consultar el historial de Home Assistant. Intenta actualizarlo.");
+      }
+    }
+  }
+
   allowed(key, read = entityReader(this.#hass, this.#station)) {
     if (this.#busy || this.#loadState !== "ready") return false;
-    if (["set_rule", "disable_rule"].includes(key) && read.state("pending_action")) return false;
-    if (key === "disable_rule" && read.state("rule_enabled") !== "on") return false;
-    if (key === "set_mode_observe_only" && read.state("actuation_mode") === "observe_only") return false;
-    return canRun(actions[key].service ?? key, { hass: this.#hass, station: this.#station, read });
+    if (["set_rule", "disable_rule"].includes(key) && pendingAction(read)) return false;
+    if (key === "disable_rule" && !dailyRule(read).enabled) return false;
+    if (key === "set_mode_observe_only"
+        && (read.state("actuation_mode") ?? read.summary.actuation_mode) === "observe_only") return false;
+    return canRun(actions[key]?.service ?? key, { hass: this.#hass, station: this.#station, read });
+  }
+
+  schedulePayload(key, read) {
+    if (key === "set_rule") return rulePayload(read, {
+      enabled: true, action: this.$("rule-action").value, time: this.$("rule-time").value,
+    });
+    const rule = dailyRule(read);
+    return rulePayload(read, { enabled: false, action: rule.action, time: rule.time });
   }
 
   openConfirmation(key) {
@@ -443,55 +595,81 @@ class WemStationPanel extends HTMLElement {
     if (dialog.open) return;
     const action = actions[key];
     const read = entityReader(this.#hass, this.#station);
-    this.#pending = { key, station: this.#station.id, signature: this.pendingSignature(read) };
+    const schedule = ["set_rule", "disable_rule"].includes(key);
+    const data = schedule ? this.schedulePayload(key, read) : action.data;
+    if (schedule && !data) {
+      this.feedback("Elige una acción permitida y una hora válida.", true, "schedule-feedback");
+      return;
+    }
+    this.#pending = {
+      key, data, station: this.#station.id,
+      signature: schedule ? JSON.stringify(dailyRule(read)) : this.pendingSignature(read),
+    };
     this.write("confirm-title", action.title);
-    this.write("confirm-detail", `${this.#station.name}: ${action.detail}`);
-    const time = this.$("rule-time");
-    this.$("rule-field").hidden = key !== "set_rule";
-    time.disabled = key !== "set_rule";
-    time.value = read.state("rule_time") ?? "";
+    const detail = key === "set_rule"
+      ? `${actionLabels[data.action]} todos los días a las ${data.time}, con ${data.warning_seconds / 60} min de aviso.${data.action === "suspend_force"
+        ? " La suspensión forzada puede actuar aunque haya bloqueos de WEM." : ""}`
+      : action.detail;
+    this.write("confirm-detail", `${this.#station.name}: ${detail}`);
     dialog.showModal();
   }
 
   pendingSignature(read) {
-    return read.entity("state")?.attributes?.pending?.id
-      ?? `${read.state("pending_action")}:${read.state("pending_execute_at")}`;
+    const pending = pendingAction(read);
+    return pending?.id ?? `${pending?.action}:${pending?.at}`;
   }
 
   async confirm() {
     const pending = this.#pending;
     this.#pending = null;
     if (!pending) return;
-    const { key, station } = pending;
+    const { key, station, data } = pending;
     const read = entityReader(this.#hass, this.#station);
+    const schedule = ["set_rule", "disable_rule"].includes(key);
+    const feedbackId = schedule ? "schedule-feedback" : "feedback";
     if (station !== this.#station?.id || !this.allowed(key, read)
+      || (schedule && (!rulePayload(read, data) || pending.signature !== JSON.stringify(dailyRule(read))))
       || (key === "cancel_pending_suspend" && pending.signature !== this.pendingSignature(read))) {
-      this.feedback("La estación cambió o la acción ya no está disponible.", true);
+      this.feedback("La estación cambió o la acción ya no está disponible.", true, feedbackId);
       this.render();
       return;
     }
-    const action = actions[key];
-    const data = key === "set_rule"
-      ? { enabled: true, time: this.$("rule-time").value, action: "suspend", warning_seconds: 600 }
-      : action.data;
+    const applied = await this.execute(actions[key].service ?? key, data, feedbackId);
+    if (applied && schedule && station === this.#station?.id) this.#scheduleDirty = false;
+  }
+
+  async applyProfile() {
+    const profile = this.$("profile").value;
+    if (!this.allowed("set_profile") || !Object.hasOwn(profileLabels, profile)) return;
+    const station = this.#station.id;
+    const applied = await this.execute("set_profile", { profile }, "profile-feedback");
+    if (applied && station === this.#station?.id) this.#profileDirty = false;
+  }
+
+  async execute(service, data, feedbackId) {
+    const station = this.#station;
     this.#busy = true;
-    this.feedback("");
+    this.feedback("Enviando solicitud…", false, feedbackId);
     this.render();
     try {
-      await this.#hass.callService("wem", action.service ?? key, { ...data, config_entry_id: station });
-      this.feedback(key === "wake_on_lan" ? "Señal enviada. Espera a que la estación aparezca en línea."
-        : "Solicitud enviada. Comprueba el estado publicado por WEM para confirmar el resultado.");
-    } catch {
-      this.feedback("Home Assistant no pudo confirmar el envío. Revisa el estado antes de reintentar.", true);
+      const { message, error } = await runAction(this.#hass, station, service, data);
+      if (station.id === this.#station?.id) this.feedback(message, error, feedbackId);
+      return !error;
+    } catch (error) {
+      if (station.id === this.#station?.id) {
+        const detail = typeof error?.message === "string" ? ` ${error.message}` : "";
+        this.feedback(`Home Assistant no pudo completar la solicitud.${detail}`, true, feedbackId);
+      }
+      return false;
     } finally {
       this.#busy = false;
-      this.render();
+      if (this.isConnected) this.render();
     }
   }
 
-  feedback(message, error = false) {
-    this.$("feedback").classList.toggle("error", error);
-    this.write("feedback", message);
+  feedback(message, error = false, id = "feedback") {
+    this.$(id).classList.toggle("error", Boolean(error));
+    this.write(id, message);
   }
 }
 
