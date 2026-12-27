@@ -54,6 +54,7 @@ from .protocol import (
     normalize_mac,
     resolve_entry_settings,
 )
+from .panel import async_setup_panel
 
 
 def _int_range(min_value: int, max_value: int) -> Callable[[Any], int]:
@@ -327,8 +328,9 @@ def _async_remove_services(hass: HomeAssistant) -> None:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Registra los servicios una sola vez al cargar la integración."""
+    """Registra los servicios y los recursos del panel."""
     _async_register_services(hass)
+    await async_setup_panel(hass)
     return True
 
 

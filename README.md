@@ -1,11 +1,11 @@
 # Workstation Energy Manager
 
-Integración personalizada de Home Assistant para **Workstation Energy Manager (WEM)**. Añade un flujo de configuración en la interfaz, opciones editables y servicios de control que publican comandos `wem.command.v1` por MQTT hacia `wem-agent`, además de Wake-on-LAN mediante Home Assistant.
+Integración personalizada de Home Assistant para **Workstation Energy Manager (WEM)**. Añade un panel de estación al menú lateral, configuración desde la interfaz y servicios MQTT hacia `wem-agent`, además de Wake-on-LAN.
 
 - Dominio: `wem`
-- Versión: `0.1.0`
+- Versión del código: `0.2.0` (consulta la versión instalada en el propio panel)
 - Home Assistant mínimo: `2026.12.0`
-- Distribución: repositorio público para el **Marketplace** de Home Assistant 2026.11+ (sustituye a HACS); también compatible con HACS como repositorio personalizado en versiones anteriores
+- Distribución: repositorio público para el **Marketplace** de Home Assistant o instalación manual, con estructura de integración compatible con HACS
 - Sin secretos, MACs reales, IPs privadas ni credenciales del broker en el repositorio
 
 [![Abrir en el Marketplace de tu Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ymiranda-web&repository=wem-home-assistant&category=integration)
@@ -18,6 +18,7 @@ El agente `wem-agent` sigue siendo la autoridad final: decide y ejecuta la suspe
 - guarda la MAC de Wake-on-LAN solo en la entrada de Home Assistant;
 - registra servicios que construyen y publican comandos MQTT validados (QoS 1, `retain=false`, `request_id` único, timestamps RFC3339 en UTC y TTL corto configurable);
 - ofrece Wake-on-LAN llamando a `wake_on_lan.send_magic_packet`, sin depender de que el agente esté en línea;
+- muestra estado, próximas acciones, protecciones, energía y versiones en **WEM · Estación**;
 - **no crea entidades propias**: las entidades de la estación las sigue publicando `wem-agent` mediante MQTT Discovery en `homeassistant/device/wem_<host_id>/config`, evitando duplicados;
 - no usa shell, no guarda credenciales MQTT del broker y no permite activar remotamente la actuación.
 
@@ -28,14 +29,8 @@ El agente empieza en `observe_only=true` y los gates de actuación están desact
 1. Home Assistant `2026.12.0` o superior.
 2. La integración **MQTT** de Home Assistant configurada y cargada. La integración WEM usa la conexión MQTT de Home Assistant; no pide host, usuario, contraseña ni certificados del broker. Si MQTT no está cargado, el flujo de configuración aborta con `mqtt_not_configured`.
 3. `wem-agent` con `mqtt.enabled=true` y un `mqtt.host_id` estable con el formato `[a-z0-9][a-z0-9_-]{0,47}` (máximo 48 caracteres, minúsculas, sin empezar por `-` ni `_`). El mismo `host_id` se usa en los topics `wem/v1/<host_id>/...` y en el discovery `homeassistant/device/wem_<host_id>/config`.
-4. Para Wake-on-LAN, la integración `wake_on_lan` de Home Assistant disponible en el host donde corre Home Assistant y conectividad L2/broadcast con la estación. El servicio `wake_on_lan.send_magic_packet` debe existir: si no aparece, añade `wake_on_lan:` a `configuration.yaml` (o añade la integración Wake on LAN desde la UI) y reinicia Home Assistant. La MAC se introduce en las opciones de la entrada o se pasa en la llamada al servicio.
+4. Para Wake-on-LAN, conectividad L2/broadcast entre Home Assistant y la estación. WEM carga la dependencia nativa `wake_on_lan`. Introduce la MAC en las opciones de la entrada.
 5. Opcional pero recomendado: ACL de Mosquitto que restrinja al usuario del agente a su prefijo y al discovery, y al usuario MQTT de Home Assistant a publicar comandos en `wem/v1/<host_id>/cmd/request`. Ver [Seguridad y ACL](#seguridad-y-acl).
-
-Para habilitar solo la acción de Wake-on-LAN por YAML:
-
-```yaml
-wake_on_lan:
-```
 
 ## Instalación
 
@@ -47,30 +42,43 @@ Desde Home Assistant **2026.11**, el **Marketplace** viene integrado en Core en 
 2. Pulsa **Añadir desde enlace** (o usa el badge de arriba, que abre este repositorio directamente en el Marketplace de tu instancia).
 3. Si el Marketplace pide conectar tu cuenta de GitHub, concédelo: solo lee información pública y es necesario para añadir repositorios personalizados. Acepta también el aviso de primera ejecución si aún no lo has hecho.
 4. Introduce `ymiranda-web/wem-home-assistant` o la URL `https://github.com/ymiranda-web/wem-home-assistant`, selecciona el tipo **Integración** y pulsa **Añadir**.
-5. Abre **Workstation Energy Manager** en la lista y pulsa **Instalar**. El Marketplace usa la release publicada `v0.1.0`; con GitHub conectado vuelve a comprobar el repositorio personalizado cada 48 horas para actualizaciones.
+5. Abre **Workstation Energy Manager** en la lista y pulsa **Instalar**. El Marketplace instala una versión publicada; la primera que incluye el panel es `v0.2.0`.
 6. Reinicia Home Assistant cuando el Marketplace lo indique para cargar la integración.
 7. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
 
 El repositorio es un repositorio **personalizado**: no aparece en el catálogo público del Marketplace salvo que se proponga y apruebe en `hacs/default`. Mientras tanto funciona igual añadiéndolo desde el enlace.
 
-#### HACS en Home Assistant 2026.10 o anterior
+#### Formato HACS
 
-HACS fue sustituido por el Marketplace en 2026.11. En versiones anteriores:
-
-1. Abre **HACS → Integraciones → ⋮ → Repositorios personalizados**.
-2. Añade `https://github.com/ymiranda-web/wem-home-assistant` con categoría **Integración**.
-3. Abre **Workstation Energy Manager**, pulsa **Descargar**, reinicia Home Assistant y añade la integración desde **Ajustes → Dispositivos y servicios → Añadir integración**.
-
-HACS necesita releases de GitHub; este repositorio publica la release `v0.1.0`. Al ser un repositorio personalizado, no aparece en el catálogo por defecto.
+El repositorio conserva `hacs.json` y `custom_components/wem/` para su instalación como repositorio personalizado de tipo **Integración**. El mínimo declarado sigue siendo Home Assistant `2026.12.0`, donde corresponde usar el Marketplace integrado.
 
 ### Instalación manual
 
-1. Descarga la release `v0.1.0` o clona el repositorio.
-2. Copia la carpeta `custom_components/wem` dentro de `<config>/custom_components/wem` de Home Assistant.
+1. Descarga una release o clona el repositorio.
+2. Copia la carpeta completa `custom_components/wem` dentro de `<config>/custom_components/wem` de Home Assistant, incluyendo `panel_assets/`.
 3. Reinicia Home Assistant.
 4. Ve a **Ajustes → Dispositivos y servicios → Añadir integración** y elige **Workstation Energy Manager**.
 
 La integración no tiene dependencias Python externas que instalar (`requirements: []`).
+
+## Panel WEM · Estación
+
+Tras instalar o actualizar y reiniciar, abre **WEM · Estación** en el menú lateral
+(`/wem-estacion`) con una cuenta administradora de Home Assistant.
+Si configuras varias estaciones, aparece un selector. No necesitas pegar YAML,
+crear un dashboard ni registrar archivos en Lovelace.
+
+- **Cabecera**: estado, modo y siguiente acción. La cuenta atrás se muestra cuando el agente informa una hora; se oculta si la conexión se pierde.
+- **Acciones**: solicita o cancela una suspensión pendiente, mantiene la estación encendida, envía Wake-on-LAN y gestiona una regla diaria de suspensión normal. Cada cambio pide confirmación; «Solicitud enviada» confirma el envío desde HA, no la ejecución. Consulta la misma pantalla para ver el estado publicado por el agente.
+- **Protecciones y actividad**: muestra los motivos conocidos, indica cuando faltan detalles y distingue actividad, energía y última actuación. Una potencia disponible es una estimación de CPU, no del enchufe.
+- **Versiones instaladas**: muestra el componente HA desde `manifest.json` y lo informado por el agente. Con agentes anteriores, muestra su versión si existe `sensor.wem_agent_version` y marca los demás datos como no informados.
+
+Si ya tienes el panel YAML del repositorio WEM, seguirá accesible con su nombre y
+URL anteriores. Puedes usar directamente el panel nuevo. Las automatizaciones,
+scripts y helpers de avisos existentes se conservan: sus notificaciones dependen
+de esa instalación opcional. Si el helper de horario antiguo sigue asociado a una
+automatización, editarlo también puede cambiar la regla del agente.
+Véase la [decisión técnica](docs/panel.md).
 
 ## Configuración
 
@@ -203,12 +211,11 @@ Recomendaciones adicionales: deshabilitar acceso anónimo, usar credenciales ún
 
 ## Limitaciones
 
-- No crea entidades ni se suscribe a topics de estado: las entidades provienen del MQTT Discovery de `wem-agent`.
+- No crea entidades ni se suscribe a topics de estado: el panel usa las entidades del MQTT Discovery de `wem-agent` asociadas a cada estación.
 - No implementa servicios para `request_poweroff` ni para las acciones `schedule_*`.
 - No muestra respuestas `wem.response.v1` en entidades propias; el agente publica respuestas y estado en sus topics MQTT.
 - Requiere la integración MQTT de Home Assistant cargada y el servicio `wake_on_lan.send_magic_packet` disponible para Wake-on-LAN.
 - El `host_id` es fijo por entrada; para cambiarlo se elimina la entrada y se crea otra.
-- Probado con pruebas unitarias de la lógica pura y de estructura sin Home Assistant instalado; la validación funcional final debe hacerse en la instancia real de Home Assistant.
 
 ## Desarrollo y pruebas
 
@@ -217,6 +224,9 @@ Las pruebas usan solo la biblioteca estándar de Python (`unittest`), sin instal
 ```bash
 python3 -m unittest discover -s tests -v
 python3 -m compileall custom_components tests
+node --check custom_components/wem/panel_assets/panel.mjs
+node --check custom_components/wem/panel_assets/model.mjs
+node --test tests/panel.test.mjs
 ```
 
 La lógica del protocolo (`custom_components/wem/protocol.py`) es pura y testeable: validación de `host_id`, normalización de MAC, topics, construcción del sobre `wem.command.v1`, TTL, `request_id` único, mapeo de servicios a parámetros exactos y JSON determinista. Las pruebas también validan `hacs.json`, `manifest.json`, `services.yaml`, `strings.json`, `translations/es.json`, `translations/en.json` y que no haya secretos, IPs privadas, MACs reales ni rutas privadas en el repositorio.

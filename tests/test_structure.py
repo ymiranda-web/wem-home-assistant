@@ -118,9 +118,12 @@ class RepositoryStructureTests(unittest.TestCase):
         )
         self.assertEqual(manifest["domain"], "wem")
         self.assertEqual(manifest["name"], "Workstation Energy Manager")
-        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
         self.assertIs(manifest["config_flow"], True)
-        self.assertEqual(manifest["dependencies"], ["mqtt"])
+        self.assertEqual(
+            manifest["dependencies"],
+            ["frontend", "mqtt", "panel_custom", "wake_on_lan"],
+        )
         self.assertEqual(manifest["requirements"], [])
         self.assertEqual(manifest["iot_class"], "local_push")
         self.assertEqual(manifest["codeowners"], ["@ymiranda-web"])
@@ -244,7 +247,7 @@ class RepositoryStructureTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("# Workstation Energy Manager", readme)
         self.assertIn("HACS", readme)
-        self.assertIn("Repositorios personalizados", readme)
+        self.assertIn("repositorio personalizado", readme)
         self.assertIn("custom_components/wem", readme)
         self.assertIn("wake_on_lan.send_magic_packet", readme)
         for service in protocol.ALL_SERVICES:
@@ -267,7 +270,15 @@ class RepositoryHygieneTests(unittest.TestCase):
                 continue
             relative_parts = path.relative_to(ROOT).parts
             if any(
-                part in {".git", "__pycache__", ".pytest_cache", ".venv", "venv"}
+                part
+                in {
+                    ".git",
+                    "__pycache__",
+                    ".pytest_cache",
+                    ".ruff_cache",
+                    ".venv",
+                    "venv",
+                }
                 for part in relative_parts
             ):
                 continue
