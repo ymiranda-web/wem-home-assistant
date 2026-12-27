@@ -3,7 +3,7 @@
 Integración personalizada de Home Assistant para **Workstation Energy Manager (WEM)**. Añade un panel de estación al menú lateral, configuración desde la interfaz y servicios MQTT hacia `wem-agent`, además de Wake-on-LAN.
 
 - Dominio: `wem`
-- Versión del código: `0.2.0` (consulta la versión instalada en el propio panel)
+- Versión del código: `0.2.1` (consulta la versión instalada en el propio panel)
 - Home Assistant mínimo: `2026.12.0`
 - Distribución: repositorio público para el **Marketplace** de Home Assistant o instalación manual, con estructura de integración compatible con HACS
 - Sin secretos, MACs reales, IPs privadas ni credenciales del broker en el repositorio

@@ -97,10 +97,10 @@ set_profile:
       selector:
         select:
           options:
-            - 30
-            - 60
-            - 120
-            - 240
+            - "30"
+            - "60"
+            - "120"
+            - "240"
     reason:
       name: Reason
       description: Optional short reason shown by the agent, up to 200 characters.

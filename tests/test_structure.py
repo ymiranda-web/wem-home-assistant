@@ -190,6 +190,11 @@ class RepositoryStructureTests(unittest.TestCase):
         parsed = parse_services_yaml(services_yaml)
         expected_services = set(protocol.ALL_SERVICES)
         self.assertEqual(set(parsed), expected_services)
+        self.assertNotRegex(
+            services_yaml,
+            r"(?m)^\s+- \d+$",
+            "las opciones de selector deben ser cadenas para HA 2026.12",
+        )
 
         for lang_path in (
             COMPONENT / "strings.json",
