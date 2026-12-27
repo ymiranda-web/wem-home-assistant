@@ -177,7 +177,13 @@ class WemStationPanel extends HTMLElement {
       this.feedback("");
       this.render();
     });
-    root.querySelector("dialog").addEventListener("close", (event) => this.confirm(event.target));
+    const dialog = root.querySelector("dialog");
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      if (event.submitter?.value !== "confirm") return;
+      event.preventDefault();
+      dialog.close();
+      void this.confirm();
+    });
 
     for (const [key, action] of Object.entries(actions)) {
       const container = this.$(["set_rule", "disable_rule", "set_mode_observe_only"].includes(key)
@@ -444,7 +450,6 @@ class WemStationPanel extends HTMLElement {
     this.$("rule-field").hidden = key !== "set_rule";
     time.disabled = key !== "set_rule";
     time.value = read.state("rule_time") ?? "";
-    dialog.returnValue = "";
     dialog.showModal();
   }
 
@@ -453,16 +458,16 @@ class WemStationPanel extends HTMLElement {
       ?? `${read.state("pending_action")}:${read.state("pending_execute_at")}`;
   }
 
-  async confirm(dialog) {
+  async confirm() {
     const pending = this.#pending;
     this.#pending = null;
-    if (dialog.returnValue !== "confirm" || !pending) return;
-    dialog.returnValue = "";
+    if (!pending) return;
     const { key, station } = pending;
     const read = entityReader(this.#hass, this.#station);
     if (station !== this.#station?.id || !this.allowed(key, read)
       || (key === "cancel_pending_suspend" && pending.signature !== this.pendingSignature(read))) {
       this.feedback("La estación cambió o la acción ya no está disponible.", true);
+      this.render();
       return;
     }
     const action = actions[key];
